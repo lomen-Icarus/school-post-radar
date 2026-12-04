@@ -3,7 +3,8 @@
 
 Режимы:
   inspect    — показать состояние сервера, переменные Startup и файлы (ничего не меняет);
-  bootstrap  — прописать переменные Startup для автодеплоя из git и залить код, если его ещё нет;
+  bootstrap  — прописать переменные Startup для автодеплоя из git и залить код, если его ещё нет
+               (git clone выполняется в самом контейнере через временный файл запуска);
   deploy     — перезапустить сервер (при старте яйцо делает git pull + pip install) и дождаться запуска;
   servers    — перечислить серверы, доступные ключу, и отметить подходящие для бота (ничего не меняет).
 
@@ -308,24 +309,9 @@ def bootstrap(p: Panel) -> int:
     if ".git" in present:
         print("Код уже получен через git — обычный деплой.")
         return deploy(p)
-    # Пустой каталог (допускаем служебные файлы панели/pip): переустановка клонирует репозиторий.
-    ignorable = {".local", ".cache", ".config", ".pip", ".bash_history", ".python_history"}
+    # Допускаем служебные файлы панели/pip, корзину файлового менеджера и заранее положенный .env.
+    ignorable = {".local", ".cache", ".config", ".pip", ".bash_history", ".python_history", ".trash", ".env"}
     leftover = sorted(present - ignorable)
-    # Корзина файлового менеджера панели: пустую можно убрать, иначе установщик не станет клонировать.
-    if ".trash" in leftover:
-        trash = p.ls("/.trash")
-        if trash:
-            print(f"::error::В корзине панели (.trash) есть файлы: {names(trash)}. Очистите её в Files.")
-            return 1
-        p.delete([".trash"])
-        print("Пустая корзина панели .trash удалена")
-        leftover.remove(".trash")
-    stashed_env: bytes | None = None
-    if leftover == [".env"]:
-        # Установщик клонирует только в пустой каталог: .env держим в памяти раннера и вернём после клона.
-        stashed_env = p.read_file("/.env")
-        print(f"Найден .env ({len(stashed_env)} байт) — временно убираю его на время клонирования")
-        leftover = []
     if leftover:
         print(
             "::error::Каталог сервера не пуст и в нём нет .git: "
@@ -333,63 +319,86 @@ def bootstrap(p: Panel) -> int:
             "очистите каталог в Files и запустите bootstrap снова."
         )
         return 1
-    print("Каталог пуст — запускаю переустановку (git clone + pip install).")
-    if p.state() != "offline":
-        try:
-            p.power("stop")
-        except ApiError as exc:
-            print(f"  stop: {exc}")
-        for _ in range(30):
-            time.sleep(3)
-            if p.state() == "offline":
-                break
-    if stashed_env is not None:
-        p.delete([".env"])
+    return clone_via_startup(p, variables)
+
+
+CLONE_SCRIPT = """\
+# Временный файл bootstrap (deploy/ptero.py): клонирует репозиторий бота в каталог сервера.
+import os
+import shutil
+import subprocess
+
+HOME = os.path.dirname(os.path.abspath(__file__))
+TMP = os.path.join(HOME, ".radar_clone")
+shutil.rmtree(TMP, ignore_errors=True)
+subprocess.run(["git", "clone", "--single-branch", "--branch", {branch!r}, {repo!r}, TMP], check=True)
+for name in os.listdir(TMP):
+    target = os.path.join(HOME, name)
+    if os.path.lexists(target):
+        print("пропускаю, уже есть:", name)
+        continue
+    shutil.move(os.path.join(TMP, name), target)
+shutil.rmtree(TMP, ignore_errors=True)
+print("RADAR_CLONE_DONE")
+"""
+CLONE_FILE = "_radar_clone.py"
+
+
+def stop_and_wait(p: Panel) -> None:
+    if p.state() == "offline":
+        return
     try:
-        p.reinstall()
-    except ApiError:
-        if stashed_env is not None:
-            p.write_file("/.env", stashed_env)
-            print(".env возвращён на место")
-        raise
-    # Во время установки API отвечает 409; ждём, пока появится .git.
-    for i in range(1, 61):
-        time.sleep(10)
-        try:
-            files = p.ls("/")
-        except ApiError as exc:
-            print(f"  [{i}] установка идёт ({exc.status})")
-            continue
-        if any(f["name"] == ".git" for f in files) and any(f["name"] == "bot.py" for f in files):
-            try:
-                p.request("GET", "/files/list?directory=%2Fradar")
-            except ApiError:
-                continue
-            print(f"  [{i}] код загружен: {names(files)}")
-            break
-        print(f"  [{i}] ждём файлы… {names(files)}")
-    else:
-        if stashed_env is not None:
-            p.write_file("/.env", stashed_env)
-            print(".env возвращён на место")
-        print("::error::Переустановка не завершилась за 10 минут — смотрите консоль панели")
+        p.power("stop")
+    except ApiError as exc:
+        print(f"  stop: {exc}")
+    for _ in range(40):
+        time.sleep(3)
+        if p.state() == "offline":
+            return
+    p.power("kill")
+    time.sleep(3)
+
+
+def clone_via_startup(p: Panel, variables: dict[str, dict[str, Any]]) -> int:
+    """Получить код без переустановки сервера.
+
+    Установщик яйца клонирует только в пустой каталог, а на некоторых панелях в нём всегда есть корзина
+    .trash (удаление файлов переносит их туда). Поэтому на один запуск подменяем PY_FILE маленьким
+    скриптом, который делает git clone прямо в контейнере, затем возвращаем bot.py.
+    """
+    if not variables.get("PY_FILE", {}).get("is_editable"):
+        print("::error::PY_FILE нельзя менять с клиентского ключа — нужен админ панели.")
         return 1
-    if stashed_env is not None:
-        p.write_file("/.env", stashed_env)
-        print(".env возвращён на место")
-    time.sleep(20)  # дать установщику закончить pip install
-    for _ in range(30):
+    print("Каталог без кода — клонирую репозиторий через временный файл запуска.")
+    stop_and_wait(p)
+    repo = REPO_URL if REPO_URL.endswith(".git") else REPO_URL + ".git"
+    p.write_file(f"/{CLONE_FILE}", CLONE_SCRIPT.format(branch=BRANCH, repo=repo).encode())
+    p.set_var("PY_FILE", CLONE_FILE)
+    try:
+        p.power("start")
+        for i in range(1, 37):
+            time.sleep(5)
+            present = {f["name"] for f in p.ls("/")}
+            if {".git", "bot.py", "radar"} <= present and ".radar_clone" not in present:
+                print(f"  [{i}] код загружен")
+                break
+            print(f"  [{i}] ждём git clone… state={p.state()}")
+        else:
+            print("::error::git clone не завершился за 3 минуты — смотрите консоль панели")
+            return 1
+    finally:
+        stop_and_wait(p)
+        p.set_var("PY_FILE", WANTED_VARS["PY_FILE"])
         try:
-            p.power("start")
-            break
+            p.delete([CLONE_FILE])
         except ApiError as exc:
-            if exc.status != 409:
-                raise
-            print("  установщик ещё работает, ждём…")
-            time.sleep(10)
+            print(f"  {CLONE_FILE} не удалён: {exc}")
+    print("PY_FILE возвращён на bot.py, запускаю бота (первый старт ставит зависимости).")
+    p.power("start")
+    has_env = any(f["name"] == ".env" for f in p.ls("/"))
     if wait_running(p, require_down=False):
         print(f"Сервер запущен, коммит {SHA}")
-        if stashed_env is None:
+        if not has_env:
             print(
                 "::warning::Создайте .env в Files (BOT_TOKEN, ADMIN_IDS, VK_ACCESS_TOKEN, …): "
                 "без него бот завершится с ошибкой конфигурации."
