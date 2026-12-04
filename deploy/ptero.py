@@ -445,7 +445,9 @@ def redact(line: str) -> str:
     return line
 
 
-def console_logs(p: Panel, url: str, quiet_seconds: float = 4.0, limit: int = 150) -> int:
+def console_logs(
+    p: Panel, url: str, quiet_seconds: float = 4.0, limit: int = 150, total_seconds: float = 30.0
+) -> int:
     """Последние строки консоли через websocket панели (то же, что видно во вкладке Console)."""
     import asyncio
 
@@ -458,13 +460,22 @@ def console_logs(p: Panel, url: str, quiet_seconds: float = 4.0, limit: int = 15
     lines: list[str] = []
 
     async def collect() -> None:
+        # Пока сервер работает, Wings каждую секунду шлёт «stats», поэтому ждём не тишины в сокете,
+        # а паузы в строках консоли, и в любом случае не дольше total_seconds.
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + total_seconds
+        last_line = loop.time()
         async with websockets.connect(
             creds["socket"], additional_headers={"Origin": url.rstrip("/")}, max_size=None
         ) as ws:
             await ws.send(json.dumps({"event": "auth", "args": [creds["token"]]}))
             while True:
+                now = loop.time()
+                if now >= deadline or now - last_line >= quiet_seconds:
+                    return
+                wait = min(deadline, last_line + quiet_seconds) - now
                 try:
-                    raw = await asyncio.wait_for(ws.recv(), timeout=quiet_seconds)
+                    raw = await asyncio.wait_for(ws.recv(), timeout=wait)
                 except TimeoutError:
                     return
                 msg = json.loads(raw)
@@ -473,6 +484,7 @@ def console_logs(p: Panel, url: str, quiet_seconds: float = 4.0, limit: int = 15
                     await ws.send(json.dumps({"event": "send logs", "args": [None]}))
                 elif event == "console output" and args:
                     lines.append(str(args[0]))
+                    last_line = loop.time()
                 elif event == "status" and args:
                     print(f"Состояние: {args[0]}")
                 elif event in ("jwt error", "token expired"):
