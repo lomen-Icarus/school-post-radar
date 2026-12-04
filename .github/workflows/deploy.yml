@@ -8,7 +8,8 @@
 # Ручной запуск (Actions -> CI / Deploy -> Run workflow) принимает режим:
 #   deploy    — перезапуск с git pull (как при push);
 #   inspect   — только посмотреть сервер: состояние, переменные Startup, файлы;
-#   bootstrap — прописать переменные Startup и залить код в пустой контейнер (git clone).
+#   bootstrap — прописать переменные Startup и залить код в пустой контейнер (git clone);
+#   servers   — список серверов, доступных ключу, с отметкой подходящих (узнать PTERODACTYL_SERVER_ID).
 #
 # Настройка репозитория (Settings -> Secrets and variables -> Actions):
 #   secret   PTERODACTYL_API_KEY    — Client API key панели (ptlc_...), Account -> API Credentials
@@ -23,9 +24,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "deploy | inspect | bootstrap"
+        description: "deploy | inspect | bootstrap | servers"
         type: choice
-        options: [deploy, inspect, bootstrap]
+        options: [deploy, inspect, bootstrap, servers]
         default: deploy
 
 permissions:

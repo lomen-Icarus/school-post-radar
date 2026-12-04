@@ -26,6 +26,19 @@ from radar.pipeline.notifier import Notifier
 from radar.pipeline.scanner import Scanner
 
 
+def _bot_info(**fields: Any) -> Any:
+    """Ответ getMe в том типе, который ждёт установленная версия aiogram.
+
+    До 3.34 это User, с 3.34 — BotFullInfo с обязательными флагами возможностей бота
+    (их набор растёт вместе с Bot API, поэтому не перечисляем вручную, а ставим False).
+    """
+    model = GetMe.__returning__
+    for name, info in model.model_fields.items():
+        if info.is_required() and name not in fields:
+            fields[name] = False
+    return model(**fields)
+
+
 class RecordingSession(BaseSession):
     def __init__(self) -> None:
         super().__init__()
@@ -49,7 +62,7 @@ class RecordingSession(BaseSession):
                 text=method.text,
             )
         if isinstance(method, GetMe):
-            return User(id=1, is_bot=True, first_name="Radar", username="radar_bot")
+            return _bot_info(id=1, is_bot=True, first_name="Radar", username="radar_bot")
         return True
 
     async def stream_content(self, *args: Any, **kwargs: Any):  # pragma: no cover

@@ -4,7 +4,8 @@
 Режимы:
   inspect    — показать состояние сервера, переменные Startup и файлы (ничего не меняет);
   bootstrap  — прописать переменные Startup для автодеплоя из git и залить код, если его ещё нет;
-  deploy     — перезапустить сервер (при старте яйцо делает git pull + pip install) и дождаться запуска.
+  deploy     — перезапустить сервер (при старте яйцо делает git pull + pip install) и дождаться запуска;
+  servers    — перечислить серверы, доступные ключу, и отметить подходящие для бота (ничего не меняет).
 
 Окружение: PANEL_URL, SERVER_ID, API_KEY. Только стандартная библиотека.
 Логи Actions в публичном репозитории видны всем: значения переменных печатаются только из белого списка,
@@ -49,7 +50,8 @@ class ApiError(RuntimeError):
 
 class Panel:
     def __init__(self, url: str, server_id: str, key: str) -> None:
-        self.base = f"{url.rstrip('/')}/api/client/servers/{server_id}"
+        self.root = f"{url.rstrip('/')}/api/client"
+        self.base = f"{self.root}/servers/{server_id}"
         self.key = key
 
     def request(
@@ -66,7 +68,7 @@ class Panel:
         content_type = "text/plain" if raw_body is not None else "application/json"
         for attempt in range(1, retries + 1):
             req = urllib.request.Request(
-                self.base + path,
+                (path if path.startswith("http") else self.base + path),
                 data=data,
                 method=method,
                 headers={
@@ -115,6 +117,18 @@ class Panel:
     def ls(self, directory: str = "/") -> list[dict[str, Any]]:
         q = urllib.parse.quote(directory, safe="")
         return [f["attributes"] for f in self.request("GET", f"/files/list?directory={q}")["data"]]
+
+    def servers(self) -> list[dict[str, Any]]:
+        """Все серверы, к которым у ключа есть доступ (свои и как subuser)."""
+        out: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            data = self.request("GET", f"{self.root}?per_page=100&page={page}")
+            out.extend(s["attributes"] for s in data.get("data", []))
+            pagination = (data.get("meta") or {}).get("pagination") or {}
+            if page >= int(pagination.get("total_pages") or 1):
+                return out
+            page += 1
 
     # --------------------------------------------------------------- writes
     def set_var(self, key: str, value: str) -> None:
@@ -196,15 +210,47 @@ def wait_running(p: Panel, *, require_down: bool, timeout: int = 300) -> bool:
     return False
 
 
+def looks_like_python(invocation: str, env_names: set[str]) -> bool:
+    return "PY_FILE" in env_names and "python" in invocation.lower()
+
+
+def list_servers(p: Panel) -> list[str]:
+    """Печатает серверы ключа; возвращает идентификаторы тех, что подходят для бота."""
+    suitable: list[str] = []
+    try:
+        servers = p.servers()
+    except ApiError as exc:
+        print(f"  список серверов недоступен: {exc}")
+        return suitable
+    print(f"Серверы, доступные ключу ({len(servers)}):")
+    for srv in servers:
+        env_names = {
+            v["attributes"]["env_variable"]
+            for v in ((srv.get("relationships") or {}).get("variables") or {}).get("data", [])
+        }
+        invocation = str(srv.get("invocation") or "")
+        ok = looks_like_python(invocation, env_names)
+        if ok:
+            suitable.append(str(srv.get("identifier")))
+        mark = "✅ Python" if ok else "  —     "
+        print(f"  {mark}  {srv.get('identifier')}  {srv.get('name')!r}  ({invocation[:60]!r})")
+    if suitable:
+        print(f"Подходят для бота: {suitable} — укажите один из них в переменной PTERODACTYL_SERVER_ID.")
+    else:
+        print("Python-серверов нет: создайте сервер на яйце Python Generic (или попросите админа панели).")
+    return suitable
+
+
 def is_python_server(p: Panel) -> bool:
     """Защита от ошибки в SERVER_ID: перезапускать можно только сервер на яйце Python с нашим bot.py."""
     variables, meta = p.startup()
     startup = str(meta.get("raw_startup_command") or "")
-    if "PY_FILE" not in variables or "python" not in startup.lower():
+    if not looks_like_python(startup, set(variables)):
         print(
             f"::error::Сервер не похож на Python-бота (startup: {startup[:120]!r}, "
             f"переменные: {sorted(variables)}). Ничего не трогаю — проверьте PTERODACTYL_SERVER_ID."
         )
+        list_servers(p)
         return False
     return True
 
@@ -353,6 +399,9 @@ def main() -> int:
         return 1
     p = Panel(url, server, key)
     try:
+        if mode == "servers":
+            list_servers(p)
+            return 0
         if mode == "inspect":
             inspect(p)
             return 0
