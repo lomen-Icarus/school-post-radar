@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any
 
 import anthropic
@@ -133,26 +134,33 @@ SYSTEM_PROMPT = """Ты помогаешь факультету вуза нах�
 
 
 def _supports_effort(model: str) -> bool:
-    """`output_config.effort` поддерживают Opus 4.5+ и Sonnet 4.6+/5; Haiku 4.5 и старые модели его отвергают."""
+    """`output_config.effort`: есть у Opus 4.5+, Sonnet 4.6+/5.x и Haiku 5.5+; Haiku 4.5 и старше его отвергают."""
     name = model.lower()
-    if "haiku" in name or "claude-3" in name:
+    if "claude-3" in name or "sonnet-4-5" in name:
         return False
-    return "sonnet-4-5" not in name
+    if "haiku" in name:
+        return not re.search(r"haiku-[1-4]\b|haiku-4-", name)
+    return True
+
+
+def _supports_fallbacks(model: str) -> bool:
+    """Серверный fallback при отказе (refusal) есть у Opus 5+, Sonnet 5.5, Fable; у Haiku 5.5 его нет."""
+    return "haiku" not in model.lower()
 
 
 class ClaudeClassifier:
     def __init__(
         self,
         *,
-        model: str = "claude-opus-5",
-        effort: str = "low",
+        model: str = "claude-haiku-5-5",
+        effort: str = "medium",
         use_fallbacks: bool = True,
         api_key: str | None = None,
         timeout: float = 90.0,
     ) -> None:
         self.model = model
         self.effort = effort
-        self._use_fallbacks = use_fallbacks
+        self._use_fallbacks = use_fallbacks and _supports_fallbacks(model)
         self._client = anthropic.AsyncAnthropic(api_key=api_key or None, timeout=timeout, max_retries=3)
 
     @property

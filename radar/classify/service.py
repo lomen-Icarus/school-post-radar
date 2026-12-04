@@ -95,6 +95,8 @@ class Classifier:
             raise LlmUnavailable(self.auth_error or "ключ Anthropic не принят")
         try:
             async with self._sem:
+                if self.auth_blocked:  # пока ждали очереди, ключ уже успели отвергнуть
+                    raise LlmUnavailable(self.auth_error or "ключ Anthropic не принят")
                 verdict: Verdict = await self._llm.classify(text, school_names, municipality)
         except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as exc:
             first = not self.auth_blocked

@@ -56,6 +56,19 @@ async def _posts(db, n: int) -> None:
     await db.commit()
 
 
+async def test_queued_requests_do_not_call_model_after_rejection():
+    import asyncio
+
+    llm = FakeLlm()
+    classifier = Classifier(llm, concurrency=1)  # type: ignore[arg-type]
+    results = await asyncio.gather(
+        *(classifier.classify("Поздравляем победителей олимпиады!", [], None) for _ in range(20)),
+        return_exceptions=True,
+    )
+    assert all(isinstance(r, LlmUnavailable) for r in results)
+    assert llm.calls == 1  # остальные 19 ждали в очереди и отказались без запроса
+
+
 async def test_rejected_key_is_reported_once_and_not_hammered(caplog):
     llm = FakeLlm()
     classifier = Classifier(llm)  # type: ignore[arg-type]
