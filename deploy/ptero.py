@@ -7,7 +7,8 @@
   deploy     — перезапустить сервер (при старте яйцо делает git pull + pip install) и дождаться запуска;
   servers    — перечислить серверы, доступные ключу, и отметить подходящие для бота (ничего не меняет).
 
-Окружение: PANEL_URL, SERVER_ID, API_KEY. Только стандартная библиотека.
+Окружение: SERVER_URL (ссылка на сервер в панели, например https://panel.example/server/1a2b3c4d)
+или пара PANEL_URL + SERVER_ID; API_KEY. Только стандартная библиотека.
 Логи Actions в публичном репозитории видны всем: значения переменных печатаются только из белого списка,
 содержимое файлов не читается.
 """
@@ -389,10 +390,35 @@ def bootstrap(p: Panel) -> int:
     return 1
 
 
+def parse_server_url(link: str) -> tuple[str, str]:
+    """Ссылка из адресной строки панели -> (адрес панели, идентификатор сервера).
+
+    Понимает https://panel.example/server/1a2b3c4d, а также хвосты вида /files, /console и т.п.
+    """
+    parsed = urllib.parse.urlsplit(link.strip())
+    parts = [x for x in parsed.path.split("/") if x]
+    if parsed.scheme not in ("http", "https") or not parsed.netloc or "server" not in parts:
+        raise ValueError("ожидается ссылка вида https://<панель>/server/<id>")
+    idx = parts.index("server")
+    if idx + 1 >= len(parts):
+        raise ValueError("в ссылке нет идентификатора сервера после /server/")
+    prefix = "/".join(parts[:idx])
+    panel = f"{parsed.scheme}://{parsed.netloc}" + (f"/{prefix}" if prefix else "")
+    return panel, parts[idx + 1]
+
+
 def main() -> int:
     mode = (sys.argv[1] if len(sys.argv) > 1 else "deploy").strip()
     url = os.environ.get("PANEL_URL") or "https://panel.frienworld.space"
     server = os.environ.get("SERVER_ID") or "75511c5e"
+    link = (os.environ.get("SERVER_URL") or "").strip()
+    if link:
+        try:
+            url, server = parse_server_url(link)
+        except ValueError as exc:
+            print(f"::error::PTERODACTYL_SERVER_URL: {exc}")
+            return 1
+    print(f"Панель: {url}, сервер: {server}")
     key = os.environ.get("API_KEY") or ""
     if not key:
         print("::error::Не задан секрет PTERODACTYL_API_KEY (Client API key панели)")

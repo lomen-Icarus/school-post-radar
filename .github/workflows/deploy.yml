@@ -13,6 +13,9 @@
 #
 # Настройка репозитория (Settings -> Secrets and variables -> Actions):
 #   secret   PTERODACTYL_API_KEY    — Client API key панели (ptlc_...), Account -> API Credentials
+#   secret   PTERODACTYL_SERVER_URL — ссылка на сервер бота из адресной строки панели,
+#                                     например https://panel.frienworld.space/server/1a2b3c4d
+#                                     (можно и variable с тем же именем); заменяет две переменные ниже
 #   variable DEPLOY_BRANCH          — необязательно, ветка, которая уходит на сервер (по умолчанию main)
 #   variable PTERODACTYL_PANEL_URL  — необязательно, по умолчанию https://panel.frienworld.space
 #   variable PTERODACTYL_SERVER_ID  — необязательно, по умолчанию 75511c5e
@@ -64,6 +67,7 @@ jobs:
     env:
       PANEL_URL: ${{ vars.PTERODACTYL_PANEL_URL || 'https://panel.frienworld.space' }}
       SERVER_ID: ${{ vars.PTERODACTYL_SERVER_ID || '75511c5e' }}
+      SERVER_URL: ${{ secrets.PTERODACTYL_SERVER_URL || vars.PTERODACTYL_SERVER_URL }}
       API_KEY: ${{ secrets.PTERODACTYL_API_KEY }}
       DEPLOY_BRANCH: ${{ vars.DEPLOY_BRANCH || 'main' }}
       MODE: ${{ inputs.mode || 'deploy' }}
