@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import sys
 
 from radar.config import Settings, get_settings
@@ -161,9 +162,13 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     cmd = args.cmd or "run"
     if cmd == "run":
-        from radar.app import run
+        from radar.app import StartupError, run
 
-        asyncio.run(run(_settings()))
+        try:
+            asyncio.run(run(_settings()))
+        except StartupError as exc:
+            logging.getLogger("radar.app").error("%s", exc)
+            sys.exit(1)
     elif cmd == "init-db":
         asyncio.run(_init_db(_settings()))
     elif cmd == "resolve":

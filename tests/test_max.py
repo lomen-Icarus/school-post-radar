@@ -362,3 +362,24 @@ async def test_polling_processes_updates_and_advances_marker(db, settings, fake,
     assert any(c["path"] == "/me/commands" for c in fake.calls)
     assert polls[0]["params"].get("marker") is None and polls[1]["params"]["marker"] == "101"
     assert await repo.get_platform_subscriber(db, "max", 5) is not None
+
+
+async def test_rejected_telegram_token_exits_with_clear_message(settings, monkeypatch):
+    from aiogram.exceptions import TelegramUnauthorizedError
+    from aiogram.methods import SetMyCommands
+
+    import radar.app as app_module
+
+    async def unauthorized(bot, settings):
+        raise TelegramUnauthorizedError(method=SetMyCommands(commands=[]), message="Unauthorized")
+
+    monkeypatch.setattr(app_module, "setup_bot_commands", unauthorized)
+    settings.bot_token = "токен_от_BotFather"  # aiogram отвергает такой ещё при создании бота
+    with pytest.raises(app_module.StartupError) as exc:
+        await app_module.run(settings)
+    assert "не похож на токен Telegram" in str(exc.value) and "токен_от_BotFather" not in str(exc.value)
+
+    settings.bot_token = "1234567890:AAH" + "x" * 32  # правильный вид, но Telegram отвечает Unauthorized
+    with pytest.raises(app_module.StartupError) as exc:
+        await app_module.run(settings)
+    assert "токен отозван или от другого бота" in str(exc.value)

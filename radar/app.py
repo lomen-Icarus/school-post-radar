@@ -5,8 +5,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import signal
 from typing import Any
+
+from aiogram.exceptions import TelegramUnauthorizedError
+from aiogram.utils.token import TokenValidationError
 
 from radar.bot.app import create_bot, create_dispatcher, setup_bot_commands
 from radar.classify.llm import ClaudeClassifier
@@ -75,6 +79,27 @@ async def _wait_idle(scanner: Scanner, notifier: Notifier, grace_seconds: float)
         log.warning("Фоновые задачи не завершились за %.0f с — останавливаем принудительно", grace_seconds)
 
 
+class StartupError(Exception):
+    """Ошибка конфигурации при запуске: сообщение уже понятно человеку, трассировка не нужна."""
+
+
+TELEGRAM_TOKEN_RE = re.compile(r"^\d{5,}:[A-Za-z0-9_-]{30,}$")
+
+
+def telegram_token_hint(token: str) -> str:
+    """Понятное объяснение, почему Telegram не принял BOT_TOKEN (без печати самого токена)."""
+    token = token.strip()
+    if not TELEGRAM_TOKEN_RE.match(token):
+        return (
+            "BOT_TOKEN не похож на токен Telegram (ожидается вид 1234567890:AA…, около 46 символов, "
+            "без кавычек, пробелов и пояснений). Скопируйте его заново из @BotFather → /mybots → API Token."
+        )
+    return (
+        "Telegram не принял BOT_TOKEN (Unauthorized): токен отозван или от другого бота. "
+        "Возьмите актуальный в @BotFather → /mybots → бот → API Token и замените строку BOT_TOKEN в .env."
+    )
+
+
 def build_max(settings: Settings) -> MaxClient | None:
     if not settings.max_enabled:
         return None
@@ -84,12 +109,21 @@ def build_max(settings: Settings) -> MaxClient | None:
 async def run(settings: Settings) -> None:
     setup_logging(settings.log_level)
     if not settings.telegram_enabled and not settings.max_enabled:
-        raise SystemExit("Не задан ни BOT_TOKEN (Telegram), ни MAX_BOT_TOKEN (MAX) — боту некуда писать.")
+        raise StartupError("Не задан ни BOT_TOKEN (Telegram), ни MAX_BOT_TOKEN (MAX) — боту некуда писать.")
     db = await initialize_database(settings.db_path, settings.registry_seed_path)
     vk = build_vk_client(settings)
     classifier = build_classifier(settings)
-    bot = create_bot(settings) if settings.telegram_enabled else None
     max_client = build_max(settings)
+    bot = None
+    if settings.telegram_enabled:
+        try:
+            bot = create_bot(settings)
+        except TokenValidationError:
+            hint = telegram_token_hint(settings.bot_token)
+            if max_client is None:
+                await db.close()
+                raise StartupError(hint) from None
+            log.error("%s Продолжаю только в MAX.", hint)
     notifier = Notifier(bot, db, settings, max_client=max_client)
     scanner = Scanner(db, vk, classifier, settings, on_new_candidates=notifier.deliver_instant)
     scheduler = build_scheduler(settings, scanner, notifier, db)
@@ -118,7 +152,16 @@ async def run(settings: Settings) -> None:
     max_task: asyncio.Task[None] | None = None
     try:
         if bot is not None:
-            await setup_bot_commands(bot, settings)
+            try:
+                await setup_bot_commands(bot, settings)
+            except TelegramUnauthorizedError:
+                hint = telegram_token_hint(settings.bot_token)
+                if max_client is None:
+                    raise StartupError(hint) from None
+                log.error(hint)
+                log.error("Продолжаю только в MAX, Telegram отключён до исправления BOT_TOKEN")
+                await bot.session.close()
+                bot, dp = None, None
         scheduler.start()
         channels = ", ".join(n for n, on in (("Telegram", bot), ("MAX", max_client)) if on is not None)
         log.info(
