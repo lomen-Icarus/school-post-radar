@@ -311,6 +311,15 @@ def bootstrap(p: Panel) -> int:
     # Пустой каталог (допускаем служебные файлы панели/pip): переустановка клонирует репозиторий.
     ignorable = {".local", ".cache", ".config", ".pip", ".bash_history", ".python_history"}
     leftover = sorted(present - ignorable)
+    # Корзина файлового менеджера панели: пустую можно убрать, иначе установщик не станет клонировать.
+    if ".trash" in leftover:
+        trash = p.ls("/.trash")
+        if trash:
+            print(f"::error::В корзине панели (.trash) есть файлы: {names(trash)}. Очистите её в Files.")
+            return 1
+        p.delete([".trash"])
+        print("Пустая корзина панели .trash удалена")
+        leftover.remove(".trash")
     stashed_env: bytes | None = None
     if leftover == [".env"]:
         # Установщик клонирует только в пустой каталог: .env держим в памяти раннера и вернём после клона.
