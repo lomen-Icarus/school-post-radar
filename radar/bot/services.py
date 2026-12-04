@@ -15,13 +15,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from aiogram.types import InlineKeyboardMarkup
 
-from radar.bot import formatting, keyboards, texts
+from radar.bot import formatting, keyboards, picker, texts
+from radar.bot.callbacks import PickCb
 from radar.classify.service import Classifier
 from radar.config import Settings
 from radar.db import repo
 from radar.db.connection import Database
 from radar.pipeline import schedule
-from radar.pipeline.notifier import filter_for_subscriber
+from radar.pipeline.notifier import filter_for_subscriber, pending_for, window_hours
 from radar.pipeline.scanner import Scanner
 from radar.registry.municipalities import BY_ID
 from radar.utils.timeutil import from_iso, humanize_local, now_utc, to_iso, tz
@@ -80,12 +81,61 @@ def valid_timezone(raw: str) -> bool:
 
 
 # -------------------------------------------------------------------- экраны
-async def main_screen(db: Database, sub: repo.Subscriber, intro: str | None = None) -> Screen:
+async def main_screen(
+    db: Database, sub: repo.Subscriber, intro: str | None = None, settings: Settings | None = None
+) -> Screen:
+    """Главный экран. С settings на кнопке «Прислать накопленное» показывается число постов."""
     regions = await repo.list_regions(db, sub.profile_id)
     enabled = sum(1 for r in regions if r.enabled)
     body = texts.settings_overview(sub, enabled, len(regions))
     text = f"{intro}\n\n{body}" if intro else body
-    return Screen(text, keyboards.main_menu(sub, enabled, len(regions)))
+    pending = len(await pending_for(db, settings, sub)) if settings is not None else None
+    return Screen(text, keyboards.main_menu(sub, enabled, len(regions), pending))
+
+
+async def pending_screen(db: Database, settings: Settings, sub: repo.Subscriber) -> Screen:
+    mine = len(await pending_for(db, settings, sub))
+    return Screen(texts.pending_screen(mine, window_label(settings, sub)), keyboards.pending_menu(mine))
+
+
+def window_label(settings: Settings, sub: repo.Subscriber) -> str:
+    hours = window_hours(settings, sub)
+    return f"{hours // 24} дн." if hours % 24 == 0 and hours >= 48 else f"{hours} ч"
+
+
+def kinds_screen(sub: repo.Subscriber) -> Screen:
+    return Screen(texts.kinds_screen(sub), keyboards.kinds_menu(sub))
+
+
+async def toggle_kind(db: Database, sub: repo.Subscriber, value: str) -> tuple[repo.Subscriber, str]:
+    if value == "all":
+        excluded: set[str] = set()
+        toast = "Все типы включены"
+    elif value in texts.KIND_LABELS:
+        excluded = set(sub.excluded_kinds)
+        if value in excluded:
+            excluded.discard(value)
+            toast = f"Включено: {texts.KIND_LABELS[value]}"
+        else:
+            excluded.add(value)
+            toast = f"Отключено: {texts.KIND_LABELS[value]}"
+    else:
+        return sub, "Кнопка устарела"
+    ordered = ",".join(k for k in texts.KIND_LABELS if k in excluded)
+    await repo.update_subscriber(db, sub.chat_id, excluded_kinds=ordered)
+    return await refreshed(db, sub), toast
+
+
+async def start_pick(db: Database, settings: Settings, sub: repo.Subscriber, flow: str) -> Screen:
+    return await pick_screen(db, settings, sub, await picker.default_pick(db, sub, flow))
+
+
+async def pick_screen(db: Database, settings: Settings, sub: repo.Subscriber, pick: PickCb) -> Screen:
+    """Экран подборки (v=«») или выбора одного параметра (v=k|p|o|r|s)."""
+    if pick.v in ("k", "p", "o", "r", "s", "n"):
+        return Screen(picker.param_text(pick), keyboards.pick_menu_param(pick))
+    count = len(await picker.fetch(db, settings, sub, picker.with_(pick, v="")))
+    return Screen(picker.screen_text(pick, count), keyboards.pick_menu(pick, count))
 
 
 async def regions_screen(db: Database, sub: repo.Subscriber) -> Screen:
@@ -122,7 +172,7 @@ async def build_status(db: Database, settings: Settings, scanner: Scanner, sub: 
     found = await repo.count_candidates_since(db, since, settings.min_confidence)
     pending = await repo.list_pending_for_chat(db, sub.chat_id, since, settings.min_confidence, limit=500)
     enabled = await repo.enabled_region_ids(db, sub.profile_id)
-    pending_for_me = filter_for_subscriber(pending, enabled, include_sport=sub.include_sport)
+    pending_for_me = filter_for_subscriber(pending, enabled, excluded_kinds=sub.excluded_kinds)
 
     lines = ["<b>📊 Статус</b>", ""]
     active = schedule.active_window(now_utc(), scanner.windows, tz(settings.timezone))
@@ -174,8 +224,7 @@ async def set_feed_format(db: Database, sub: repo.Subscriber, value: str) -> rep
 
 
 async def toggle_sport(db: Database, sub: repo.Subscriber) -> tuple[repo.Subscriber, str]:
-    await repo.update_subscriber(db, sub.chat_id, include_sport=0 if sub.include_sport else 1)
-    fresh = await refreshed(db, sub)
+    fresh, _ = await toggle_kind(db, sub, "sport")
     return fresh, (
         "Спортивные достижения включены" if fresh.include_sport else "Спортивные достижения отключены"
     )
@@ -209,15 +258,15 @@ async def region_posts_screen(
 ) -> Screen:
     """Достижения одной территории за REGION_DAYS дней, по 5 на страницу, одним сообщением.
 
-    Это просмотр: доставкой не отмечается и на дайджест не влияет. Отключённый спорт скрывается и здесь.
+    Это просмотр: доставкой не отмечается и на дайджест не влияет. Отключённые типы постов скрываются и здесь.
     """
     region = BY_ID.get(municipality_id)
     if region is None:
         return await region_pick(db, sub)
     since = now_utc() - timedelta(days=REGION_DAYS)
     items = await repo.list_recent_for_municipality(db, municipality_id, since, settings.min_confidence)
-    if not sub.include_sport:
-        items = [c for c in items if c.kind != "sport"]
+    if sub.excluded_kinds:
+        items = [c for c in items if picker.candidate_kind(c) not in sub.excluded_kinds]
     page = max(0, page)
     chunk = items[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
     title = f"<b>📍 {escape(region.name)}</b> · за {REGION_DAYS} дн.: {len(items)}"

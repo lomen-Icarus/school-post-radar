@@ -10,7 +10,7 @@ from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand, BotCommandScopeChat
 
-from radar.bot.handlers import admin, feedback, regions, start, status
+from radar.bot.handlers import admin, feedback, picks, regions, start, status
 from radar.bot.handlers import settings as settings_handlers
 from radar.bot.middlewares import AccessMiddleware, SubscriberMiddleware
 from radar.config import Settings
@@ -26,6 +26,7 @@ USER_COMMANDS = [
     BotCommand(command="digest", description="Прислать накопленное сейчас"),
     BotCommand(command="posts", description="Следующие 5 достижений"),
     BotCommand(command="region", description="Достижения одного округа или города"),
+    BotCommand(command="sent", description="Уже отправленное: подборка"),
     BotCommand(command="pause", description="Пауза уведомлений"),
     BotCommand(command="resume", description="Возобновить уведомления"),
     BotCommand(command="help", description="Помощь"),
@@ -63,6 +64,7 @@ def create_dispatcher(settings: Settings, db: Database, **deps: object) -> Dispa
     dp.include_router(settings_handlers.build_router())
     dp.include_router(regions.build_router())
     dp.include_router(status.build_router())
+    dp.include_router(picks.build_router())
     dp.include_router(feedback.build_router())
     dp.include_router(admin.build_router(settings))
     return dp

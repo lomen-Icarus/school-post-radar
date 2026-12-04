@@ -11,8 +11,9 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from aiogram.types import InlineKeyboardMarkup, LinkPreviewOptions
 
-from radar.bot import formatting
-from radar.bot.keyboards import card_keyboard, more_keyboard
+from radar.bot import formatting, picker
+from radar.bot.callbacks import PickCb
+from radar.bot.keyboards import card_keyboard, more_keyboard, pick_done_keyboard
 from radar.config import Settings
 from radar.db import repo
 from radar.db.connection import Database
@@ -117,19 +118,13 @@ class Notifier:
         return None
 
     def _filter_regions(self, items: list[repo.Candidate], enabled: set[str]) -> list[repo.Candidate]:
-        return filter_for_subscriber(items, enabled, include_sport=True)
+        return filter_for_subscriber(items, enabled)
 
     def _window_hours(self, sub: repo.Subscriber) -> int:
-        """Глубина выборки: не меньше LOOKBACK_HOURS, а для редких дайджестов — весь интервал с запасом."""
-        if sub.mode == "digest" and sub.interval_days > 1:
-            return max(self.settings.lookback_hours, sub.interval_days * 24 + 12)
-        return self.settings.lookback_hours
+        return window_hours(self.settings, sub)
 
     async def _pending_for(self, sub: repo.Subscriber) -> list[repo.Candidate]:
-        since = now_utc() - timedelta(hours=self._window_hours(sub))
-        items = await repo.list_pending_for_chat(self.db, sub.chat_id, since, self.settings.min_confidence)
-        enabled = await repo.enabled_region_ids(self.db, sub.profile_id)
-        return filter_for_subscriber(items, enabled, include_sport=sub.include_sport)
+        return await pending_for(self.db, self.settings, sub)
 
     # ------------------------------------------------------------ instant
     async def deliver_instant(self, candidate_ids: list[int] | None = None) -> int:
@@ -255,9 +250,81 @@ class Notifier:
             rest += len(batch) - delivered
             if delivered or not batch:
                 await self._send(
-                    sub, formatting.batch_footer(delivered, rest), reply_markup=more_keyboard(rest)
+                    sub, formatting.batch_footer(delivered, rest), reply_markup=more_keyboard(rest, limit)
                 )
         return delivered, rest
+
+    async def deliver_pick(self, sub: repo.Subscriber, pick: PickCb) -> int:
+        """Отправить подборку (кнопка «Отправить» на экране подборки). Возвращает число отправленных постов.
+
+        Накопленное (f=n) отмечается доставленным, как ручной /digest; уже отправленное (f=h) — просто
+        повтор, доставки не меняются. Карточек за раз не больше CARDS_LIMIT, строк списка — LIST_LIMIT.
+        """
+        async with self._send_lock:
+            items = await picker.fetch(self.db, self.settings, sub, pick)
+            record = pick.f == "n"
+            fmt = picker.FORMATS.get(pick.o, "cards")
+            limit = picker.CARDS_LIMIT if fmt == "cards" else picker.LIST_LIMIT
+            if pick.n > 0:
+                limit = min(limit, pick.n)
+            # Накопленное после отправки уходит из выборки само; уже отправленное листаем сдвигом.
+            offset = pick.a if pick.f == "h" else 0
+            total = len(items)
+            items = items[offset:]
+            batch = items[:limit]
+            again = picker.with_(pick, a=0, v="")
+            if not batch:
+                await self._send(
+                    sub,
+                    "🤷 По выбранным параметрам ничего не нашлось.",
+                    reply_markup=pick_done_keyboard(again),
+                )
+                return 0
+            title = picker.FLOW_TITLES.get(pick.f, "🎛 Подборка")
+            shown = f"{offset + 1}–{offset + len(batch)} из {total}" if len(batch) < total else str(total)
+            header = f"<b>{title}: {shown}</b>\n{picker.describe(pick)}"
+            delivered = 0
+            if fmt == "cards":
+                if await self._send(sub, header) is None:
+                    return 0
+                for c in batch:
+                    mid = await self._send(
+                        sub,
+                        formatting.format_card(c, sub.timezone),
+                        reply_markup=card_keyboard(c.candidate_id, c.url, done=c.review_status == "done"),
+                    )
+                    if mid is None:
+                        break
+                    if record:
+                        await repo.record_delivery(
+                            self.db, sub.chat_id, c.owner_id, c.post_id, "manual", _int_or_none(mid)
+                        )
+                        await self.db.commit()
+                    delivered += 1
+            else:
+                group_by = {"r": "region", "t": "kind"}.get(pick.s)
+                for text, chunk in formatting.format_digest_list(
+                    batch,
+                    sub.timezone,
+                    header,
+                    style="links" if fmt == "links" else "titles",
+                    group_by=group_by,
+                    with_date=True,
+                ):
+                    if await self._send(sub, text) is None:
+                        break
+                    if record:
+                        for c in chunk:
+                            await repo.record_delivery(
+                                self.db, sub.chat_id, c.owner_id, c.post_id, "manual", None
+                            )
+                        await self.db.commit()
+                    delivered += len(chunk)
+            rest = len(items) - delivered
+            more = picker.with_(pick, a=offset + delivered if pick.f == "h" else 0, v="go")
+            footer = f"Отправлено {delivered}. Осталось: <b>{rest}</b>." if rest else f"Готово: {delivered}."
+            await self._send(sub, footer, reply_markup=pick_done_keyboard(again, more, rest))
+        return delivered
 
     async def dispatch_due_digests(self) -> int:
         """Вызывается планировщиком раз в минуту: отправить дайджесты, чьё время пришло."""
@@ -276,13 +343,31 @@ def _int_or_none(mid: int | str | None) -> int | None:
     return mid if isinstance(mid, int) else None
 
 
+def window_hours(settings: Settings, sub: repo.Subscriber) -> int:
+    """Глубина выборки: не меньше LOOKBACK_HOURS, а для редких дайджестов — весь интервал с запасом."""
+    if sub.mode == "digest" and sub.interval_days > 1:
+        return max(settings.lookback_hours, sub.interval_days * 24 + 12)
+    return settings.lookback_hours
+
+
+async def pending_for(db: Database, settings: Settings, sub: repo.Subscriber) -> list[repo.Candidate]:
+    """Накопленное для подписчика по его настройкам (то, что уйдёт в ближайший дайджест)."""
+    since = now_utc() - timedelta(hours=window_hours(settings, sub))
+    items = await repo.list_pending_for_chat(db, sub.chat_id, since, settings.min_confidence)
+    enabled = await repo.enabled_region_ids(db, sub.profile_id)
+    return filter_for_subscriber(items, enabled, excluded_kinds=sub.excluded_kinds)
+
+
 def filter_for_subscriber(
-    items: list[repo.Candidate], enabled_regions: set[str], *, include_sport: bool
+    items: list[repo.Candidate],
+    enabled_regions: set[str],
+    *,
+    excluded_kinds: frozenset[str] | set[str] = frozenset(),
 ) -> list[repo.Candidate]:
-    """Территории подписчика (пост без территории показываем всем) и, если он отключил, без спорта."""
+    """Территории подписчика (пост без территории показываем всем) и без отключённых типов постов."""
     out: list[repo.Candidate] = []
     for c in items:
-        if not include_sport and c.kind == "sport":
+        if excluded_kinds and picker.candidate_kind(c) in excluded_kinds:
             continue
         if not c.municipality_ids or any(m in enabled_regions for m in c.municipality_ids):
             out.append(c)

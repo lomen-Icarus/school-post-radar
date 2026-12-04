@@ -3,29 +3,169 @@ from __future__ import annotations
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
-from radar.bot.callbacks import FeedbackCb, FormatCb, MenuCb, ModeCb, NoopCb, RegionCb, RegionPostsCb, SchedCb
+from radar.bot import picker
+from radar.bot.callbacks import (
+    FeedbackCb,
+    FormatCb,
+    KindCb,
+    MenuCb,
+    ModeCb,
+    NoopCb,
+    PickCb,
+    RegionCb,
+    RegionPostsCb,
+    SchedCb,
+)
+from radar.bot.texts import FORMAT_LABELS, KIND_LABELS
 from radar.db.repo import RegionState, Subscriber
+from radar.registry.municipalities import BY_ID
 
 
-def main_menu(sub: Subscriber, enabled_regions: int, total_regions: int) -> InlineKeyboardMarkup:
+def main_menu(
+    sub: Subscriber, enabled_regions: int, total_regions: int, pending: int | None = None
+) -> InlineKeyboardMarkup:
+    """Сверху — настройки по две в ряд, снизу — два действия: накопленное и уже отправленное."""
     kb = InlineKeyboardBuilder()
     mode_label = "⚡ Режим: сразу" if sub.mode == "instant" else "📦 Режим: дайджест"
     kb.button(text=mode_label, callback_data=MenuCb(section="mode"))
     kb.button(text="🕐 Расписание", callback_data=MenuCb(section="sched"))
     kb.button(text=f"🗺 Территории {enabled_regions}/{total_regions}", callback_data=MenuCb(section="regions"))
     kb.button(text="📇 Формат", callback_data=MenuCb(section="format"))
-    kb.button(text="📥 5 постов", callback_data=MenuCb(section="feed"))
-    kb.button(text="📍 По округу", callback_data=RegionPostsCb())
-    kb.button(
-        text="🏅 Спорт: вкл" if sub.include_sport else "🚫 Спорт: выкл", callback_data=MenuCb(section="sport")
-    )
+    kinds_on = len(KIND_LABELS) - len(sub.excluded_kinds & set(KIND_LABELS))
+    kb.button(text=f"🏷 Типы постов {kinds_on}/{len(KIND_LABELS)}", callback_data=MenuCb(section="kinds"))
     kb.button(text="📊 Статус", callback_data=MenuCb(section="status"))
     if sub.is_active:
         kb.button(text="⏸ Пауза", callback_data=MenuCb(section="pause"), style="danger")
     else:
         kb.button(text="▶️ Возобновить", callback_data=MenuCb(section="resume"), style="success")
     kb.button(text="❓ Помощь", callback_data=MenuCb(section="help"))
-    kb.adjust(1, 2, 2, 2, 2, 1)
+    count = f" ({pending})" if pending else ""
+    kb.button(
+        text=f"📤 Прислать накопленное{count}", callback_data=MenuCb(section="pending"), style="primary"
+    )
+    kb.button(text="🗂 Уже отправленное", callback_data=MenuCb(section="history"))
+    kb.adjust(2, 2, 2, 2, 1, 1)
+    return kb.as_markup()
+
+
+def kinds_menu(sub: Subscriber) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    for kind, label in KIND_LABELS.items():
+        on = kind not in sub.excluded_kinds
+        kb.button(text=f"{'✅' if on else '⬜'} {label}", callback_data=KindCb(value=kind))
+    kb.adjust(2)
+    kb.row(InlineKeyboardButton(text="✅ Включить все", callback_data=KindCb(value="all").pack()))
+    back_row(kb)
+    return kb.as_markup()
+
+
+def pending_menu(mine: int) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    kb.button(text=f"✅ Всё по моим настройкам ({mine})", callback_data=MenuCb(section="digest_now"))
+    kb.button(text="🎛 Выбрать параметры", callback_data=MenuCb(section="pick"))
+    kb.button(text="📥 Только 5", callback_data=MenuCb(section="feed"))
+    kb.button(text="📥 Только 10", callback_data=MenuCb(section="feed10"))
+    kb.adjust(1, 1, 2)
+    back_row(kb)
+    return kb.as_markup()
+
+
+def pick_menu(pick: PickCb, count: int) -> InlineKeyboardMarkup:
+    """Экран подборки: параметры, «Отправить» и «Назад»."""
+
+    def to(view: str) -> str:
+        return picker.with_(pick, v=view).pack()
+
+    kb = InlineKeyboardBuilder()
+    kb.row(
+        InlineKeyboardButton(text="🏷 Тип", callback_data=to("k")),
+        InlineKeyboardButton(text="📅 Период", callback_data=to("p")),
+    )
+    kb.row(
+        InlineKeyboardButton(text="📇 Формат", callback_data=to("o")),
+        InlineKeyboardButton(text="🗺 Территории", callback_data=to("r")),
+    )
+    kb.row(
+        InlineKeyboardButton(text="↕️ Порядок", callback_data=to("s")),
+        InlineKeyboardButton(text="🔢 Сколько", callback_data=to("n")),
+    )
+    if count:
+        label = f"📤 Отправить {pick.n} из {count}" if 0 < pick.n < count else f"📤 Отправить ({count})"
+        kb.row(
+            InlineKeyboardButton(
+                text=label, callback_data=picker.with_(pick, a=0, v="go").pack(), style="success"
+            )
+        )
+    back_row(kb, "pending" if pick.f == "n" else "main")
+    return kb.as_markup()
+
+
+def pick_menu_param(pick: PickCb) -> InlineKeyboardMarkup:
+    """Выбор одного параметра подборки. Типы и территории — переключатели, остальное — выбор с возвратом."""
+    kb = InlineKeyboardBuilder()
+    done = picker.with_(pick, v="").pack()
+    if pick.v == "k":
+        for i, (_kind, label) in enumerate(KIND_LABELS.items()):
+            on = bool(pick.k >> i & 1)
+            kb.button(
+                text=f"{'✅' if on else '⬜'} {label}", callback_data=picker.with_(pick, k=pick.k ^ (1 << i))
+            )
+        kb.adjust(2)
+        kb.row(
+            InlineKeyboardButton(text="✅ Все", callback_data=picker.with_(pick, k=picker.ALL_KINDS).pack()),
+            InlineKeyboardButton(text="⬜ Ни одного", callback_data=picker.with_(pick, k=0).pack()),
+        )
+    elif pick.v == "r":
+        regions = picker.REGION_IDS
+        for i, mid in enumerate(regions):
+            m = BY_ID[mid]
+            on = bool(pick.r >> i & 1)
+            kb.button(
+                text=f"{'✅' if on else '⬜'} {m.short_name}",
+                callback_data=picker.with_(pick, r=pick.r ^ (1 << i)),
+            )
+        kb.adjust(*([1] * sum(1 for m in regions if BY_ID[m].municipality_type == "city")), 2)
+        kb.row(
+            InlineKeyboardButton(
+                text="✅ Все", callback_data=picker.with_(pick, r=picker.ALL_REGIONS).pack()
+            ),
+            InlineKeyboardButton(text="⬜ Ни одной", callback_data=picker.with_(pick, r=0).pack()),
+        )
+    elif pick.v == "p":
+        for days, label in picker.PERIODS:
+            mark = "✅ " if pick.p == days else ""
+            kb.button(text=f"{mark}{label.capitalize()}", callback_data=picker.with_(pick, p=days, v=""))
+        kb.adjust(2)
+    elif pick.v == "o":
+        for code, value in picker.FORMATS.items():
+            mark = "✅ " if pick.o == code else ""
+            kb.button(text=f"{mark}{FORMAT_LABELS[value]}", callback_data=picker.with_(pick, o=code, v=""))
+        kb.adjust(1)
+    elif pick.v == "n":
+        for size, label in picker.SIZES:
+            mark = "✅ " if pick.n == size else ""
+            kb.button(text=f"{mark}{label}", callback_data=picker.with_(pick, n=size, v=""))
+        kb.adjust(3)
+    elif pick.v == "s":
+        for code, label in picker.SORTS:
+            mark = "✅ " if pick.s == code else ""
+            kb.button(text=f"{mark}{label.capitalize()}", callback_data=picker.with_(pick, s=code, v=""))
+        kb.adjust(2)
+    kb.row(InlineKeyboardButton(text="✔️ Готово", callback_data=done))
+    return kb.as_markup()
+
+
+def pick_done_keyboard(pick: PickCb, more: PickCb | None = None, rest: int = 0) -> InlineKeyboardMarkup:
+    """После отправки подборки: «Ещё N» (следующая пачка), «Изменить подборку», «Меню»."""
+    kb = InlineKeyboardBuilder()
+    if more is not None and rest:
+        cap = picker.CARDS_LIMIT if more.o == "c" else picker.LIST_LIMIT
+        size = min(more.n or cap, rest)
+        kb.row(InlineKeyboardButton(text=f"📥 Ещё {size}", callback_data=more.pack(), style="primary"))
+    kb.row(
+        InlineKeyboardButton(text="🎛 Изменить подборку", callback_data=pick.pack()),
+        InlineKeyboardButton(text="⚙️ Меню", callback_data=MenuCb(section="main").pack()),
+    )
     return kb.as_markup()
 
 
@@ -167,12 +307,13 @@ def card_keyboard(
     return kb.as_markup()
 
 
-def more_keyboard(rest: int) -> InlineKeyboardMarkup | None:
-    """Под выдачей по 5: «Ещё 5», пока есть что показать."""
+def more_keyboard(rest: int, size: int = 5) -> InlineKeyboardMarkup | None:
+    """Под выдачей по 5 или 10: «Ещё 5» / «Ещё 10», пока есть что показать."""
     if rest <= 0:
         return None
     kb = InlineKeyboardBuilder()
-    kb.button(text=f"📥 Ещё {min(5, rest)}", callback_data=MenuCb(section="feed"))
+    section = "feed10" if size == 10 else "feed"
+    kb.button(text=f"📥 Ещё {min(size, rest)}", callback_data=MenuCb(section=section))
     kb.button(text="⚙️ Меню", callback_data=MenuCb(section="main"))
     kb.adjust(2)
     return kb.as_markup()

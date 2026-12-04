@@ -62,11 +62,25 @@ def help_text(settings: Settings, communities_total: int) -> str:
         "/digest — прислать накопленное сейчас\n"
         "/posts — следующие 5 достижений (дальше — кнопкой «Ещё 5»)\n"
         "/region — достижения одного округа или города\n"
+        "/sent — уже отправленное: подборка по типу, периоду, формату и территории\n"
         "/pause и /resume — пауза и возобновление\n"
         "/tz Europe/Moscow — часовой пояс расписания\n\n"
+        "<b>Кнопки внизу меню</b>\n"
+        "📤 <b>Прислать накопленное</b> — всё новое по вашим настройкам, первые 5 или своя подборка "
+        "(тип, период, формат, территории, порядок и сколько за раз).\n"
+        "🗂 <b>Уже отправленное</b> — та же подборка по тому, что уже приходило; на дайджесты не влияет.\n\n"
         "В каждой карточке есть кнопки «Не достижение» и «Поздравили» — так вы отмечаете обработанное, "
         "а ошибочные срабатывания больше никому не показываются."
     )
+
+
+def kinds_summary(sub: Subscriber) -> str:
+    off = [KIND_LABELS[k] for k in KIND_LABELS if k in sub.excluded_kinds]
+    if not off:
+        return "все"
+    if len(off) == len(KIND_LABELS):
+        return "все отключены"
+    return "кроме " + ", ".join(off)
 
 
 def settings_overview(sub: Subscriber, enabled_regions: int, total_regions: int) -> str:
@@ -82,7 +96,7 @@ def settings_overview(sub: Subscriber, enabled_regions: int, total_regions: int)
         f"Расписание: {times} · {interval}\n"
         f"Следующий дайджест: {nxt}\n"
         f"Формат: {FORMAT_LABELS.get(sub.feed_format, sub.feed_format)}\n"
-        f"Спорт: {'присылать' if sub.include_sport else 'не присылать'}\n"
+        f"Типы постов: {escape(kinds_summary(sub))}\n"
         f"Территории: {enabled_regions} из {total_regions}\n"
         f"Часовой пояс: {escape(sub.timezone)}\n"
         f"Пустые дайджесты: {'сообщать' if sub.notify_empty else 'не присылать'}"
@@ -134,3 +148,25 @@ def ask_timezone() -> str:
 
 def region_pick_screen() -> str:
     return "<b>📍 Достижения по территории</b>\n\nВыберите округ или город — покажу найденное там за последние дни."
+
+
+def kinds_screen(sub: Subscriber) -> str:
+    return (
+        "<b>🏷 Типы постов</b>\n\n"
+        "Отметьте, какие достижения присылать. Отключённые типы не придут ни в дайджест, ни «сразу».\n\n"
+        f"Сейчас: {escape(kinds_summary(sub))}"
+    )
+
+
+def pending_screen(mine: int, window: str) -> str:
+    if mine:
+        body = f"Новых по вашим настройкам за последние {window}: <b>{mine}</b>."
+    else:
+        body = f"По вашим настройкам за последние {window} новых достижений нет."
+    return (
+        "<b>📤 Прислать накопленное</b>\n\n"
+        f"{body}\n\n"
+        "✅ <b>Всё по моим настройкам</b> — формат, типы и территории с главного экрана.\n"
+        "📥 <b>Только 5 / 10</b> — пачкой, дальше кнопкой «Ещё».\n"
+        "🎛 <b>Выбрать параметры</b> — свой тип, период, формат, территории и порядок."
+    )

@@ -46,9 +46,12 @@ def build_router() -> Router:
         """Следующие 5 ещё не отправленных достижений; дальше — кнопкой «Ещё 5»."""
         await notifier.deliver_batch(subscriber, services.PAGE_SIZE)
 
-    @router.callback_query(MenuCb.filter(F.section == "feed"))
-    async def cb_feed(query: CallbackQuery, subscriber: repo.Subscriber, notifier: Notifier) -> None:
+    @router.callback_query(MenuCb.filter(F.section.in_({"feed", "feed10"})))
+    async def cb_feed(
+        query: CallbackQuery, callback_data: MenuCb, subscriber: repo.Subscriber, notifier: Notifier
+    ) -> None:
         await query.answer("Отправляю…")
-        await notifier.deliver_batch(subscriber, services.PAGE_SIZE)
+        size = 10 if callback_data.section == "feed10" else services.PAGE_SIZE
+        await notifier.deliver_batch(subscriber, size)
 
     return router

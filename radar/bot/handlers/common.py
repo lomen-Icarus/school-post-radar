@@ -8,6 +8,7 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from radar.bot import services
+from radar.config import Settings
 from radar.db import repo
 from radar.db.connection import Database
 
@@ -41,7 +42,12 @@ async def edit_or_send(
 
 
 async def render_main(
-    db: Database, event: Message | CallbackQuery, sub: repo.Subscriber, intro: str | None = None
+    db: Database,
+    event: Message | CallbackQuery,
+    sub: repo.Subscriber,
+    intro: str | None = None,
+    *,
+    settings: Settings | None = None,
 ) -> None:
-    screen = await services.main_screen(db, sub, intro)
+    screen = await services.main_screen(db, sub, intro, settings)
     await edit_or_send(event, screen.text, screen.markup)

@@ -57,8 +57,12 @@ class Subscriber:
     platform: str = "telegram"
     platform_chat_id: int = 0
     platform_chat_type: str | None = None
-    include_sport: bool = True
     list_style: str = "titles"
+    excluded_kinds: frozenset[str] = frozenset()
+
+    @property
+    def include_sport(self) -> bool:
+        return "sport" not in self.excluded_kinds
 
     @property
     def feed_format(self) -> str:
@@ -91,9 +95,16 @@ class Subscriber:
                 row["platform_chat_id"] if row.get("platform_chat_id") is not None else row["chat_id"]
             ),
             platform_chat_type=row.get("platform_chat_type"),
-            include_sport=bool(row.get("include_sport", 1)),
             list_style=row.get("list_style") or "titles",
+            excluded_kinds=_excluded_kinds(row),
         )
+
+
+def _excluded_kinds(row: dict[str, Any]) -> frozenset[str]:
+    raw = row.get("excluded_kinds")
+    if raw is None:  # до миграции 004
+        return frozenset() if row.get("include_sport", 1) else frozenset({"sport"})
+    return frozenset(k for k in str(raw).split(",") if k)
 
 
 async def get_subscriber(db: Database, chat_id: int) -> Subscriber | None:
@@ -874,6 +885,29 @@ async def list_recent_for_municipality(
         LIMIT ?
         """,
         (to_iso(since), min_confidence, municipality_id, limit),
+    )
+    return [Candidate.from_row(r) for r in rows]
+
+
+async def list_delivered_for_chat(
+    db: Database,
+    chat_id: int,
+    since: datetime | None,
+    min_confidence: float,
+    limit: int = 2000,
+) -> list[Candidate]:
+    """Уже доставленные в чат достижения, опубликованные после `since` (None — за всё время), свежие первыми."""
+    rows = await db.fetchall(
+        _CANDIDATE_SELECT
+        + """
+        JOIN deliveries d ON d.owner_id = a.owner_id AND d.post_id = a.post_id AND d.chat_id = ?
+        WHERE a.review_status <> 'rejected'
+          AND COALESCE(a.published_at, a.created_at) >= ?
+          AND COALESCE(a.confidence, 0) >= ?
+        ORDER BY COALESCE(a.published_at, a.created_at) DESC
+        LIMIT ?
+        """,
+        (chat_id, to_iso(since) if since else "", min_confidence, limit),
     )
     return [Candidate.from_row(r) for r in rows]
 
