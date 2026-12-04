@@ -116,6 +116,29 @@ async def _check_token(settings: Settings) -> None:
         )
 
 
+async def _check_max(settings: Settings) -> None:
+    from radar.maxbot.client import MaxApiError, MaxClient
+
+    if not settings.max_enabled:
+        print("MAX_BOT_TOKEN не задан — бот в MAX выключен.")
+        raise SystemExit(1)
+    client = MaxClient(settings.max_bot_token, api_base=settings.max_api_base)
+    try:
+        me = await client.get_me()
+        print(f"Бот MAX: {me.get('first_name')} (@{me.get('username')}), user_id={me.get('user_id')}")
+        subs = await client.list_subscriptions()
+        if subs:
+            print("Подписки webhook: " + ", ".join(str(x.get("url")) for x in subs))
+        else:
+            print("Подписок webhook нет — события можно получать через polling.")
+        print(f"Режим в настройках: MAX_MODE={settings.max_mode}")
+    except MaxApiError as exc:
+        print(f"❌ {exc}")
+        raise SystemExit(1) from exc
+    finally:
+        await client.close()
+
+
 async def _classify(settings: Settings, text: str) -> None:
     from radar.app import build_classifier
 
@@ -132,6 +155,7 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("resolve", help="разрешить короткие адреса ВК в числовые id")
     sub.add_parser("scan", help="полный обход сообществ без Telegram")
     sub.add_parser("check-token", help="проверить, какие методы VK доступны ключу")
+    sub.add_parser("check-max", help="проверить токен бота MAX")
     p_cls = sub.add_parser("classify", help="проверить классификатор на тексте")
     p_cls.add_argument("text", nargs="+")
     args = parser.parse_args(argv)
@@ -148,6 +172,8 @@ def main(argv: list[str] | None = None) -> None:
         asyncio.run(_scan(_settings()))
     elif cmd == "check-token":
         asyncio.run(_check_token(_settings()))
+    elif cmd == "check-max":
+        asyncio.run(_check_max(_settings()))
     elif cmd == "classify":
         asyncio.run(_classify(_settings(), " ".join(args.text)))
 

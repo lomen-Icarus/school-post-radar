@@ -41,7 +41,13 @@ ADMIN_IDS=ваш_telegram_id
 VK_ACCESS_TOKEN=vk1.a...
 ANTHROPIC_API_KEY=sk-ant-...
 TIMEZONE=Europe/Moscow
+# Бот в MAX (когда вуз выдаст токен):
+MAX_BOT_TOKEN=
+MAX_ADMIN_IDS=ваш_user_id_в_MAX
 ```
+
+Для MAX на Pterodactyl оставьте режим по умолчанию (`MAX_MODE=polling`): домен и открытые порты не нужны.
+Проверить токен MAX можно в консоли: `python bot.py check-max`.
 
 Остальные параметры имеют разумные значения по умолчанию, полный список — в `.env.example`.
 Файл `.env` виден только владельцу сервера; в репозиторий он не попадает.

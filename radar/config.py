@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -24,10 +24,23 @@ class Settings(BaseSettings):
         env_file=".env", env_file_encoding="utf-8", extra="ignore", populate_by_name=True
     )
 
-    # Telegram
-    bot_token: str = Field(min_length=1)
+    # Telegram (пусто — бот работает только в MAX)
+    bot_token: str = ""
     admin_ids_raw: str = Field(default="", alias="ADMIN_IDS")
     allowed_user_ids_raw: str = Field(default="", alias="ALLOWED_USER_IDS")
+
+    # MAX (пусто — только Telegram). Токен выдаёт платформа business.max.ru → «Чат-боты».
+    max_bot_token: str = ""
+    max_api_base: str = "https://platform-api2.max.ru"
+    max_admin_ids_raw: str = Field(default="", alias="MAX_ADMIN_IDS")
+    max_allowed_user_ids_raw: str = Field(default="", alias="MAX_ALLOWED_USER_IDS")
+    # polling — бот сам опрашивает MAX (работает на любом хостинге без домена);
+    # webhook — MAX присылает события на MAX_WEBHOOK_URL (нужен HTTPS-домен на 443 порту).
+    max_mode: Literal["polling", "webhook"] = "polling"
+    max_webhook_url: str = ""
+    max_webhook_secret: str = Field(default="", pattern=r"^([A-Za-z0-9_-]{5,256})?$")
+    max_webhook_host: str = "0.0.0.0"
+    max_webhook_port: int = Field(default=8080, ge=1, le=65535)
 
     # VK
     vk_access_token: str = ""
@@ -72,6 +85,17 @@ class Settings(BaseSettings):
         ZoneInfo(value)  # бросит исключение, если зона неизвестна
         return value
 
+    @model_validator(mode="after")
+    def _check_max_webhook(self) -> Settings:
+        if self.max_enabled and self.max_mode == "webhook":
+            if not self.max_webhook_url.startswith("https://"):
+                raise ValueError("MAX_MODE=webhook: MAX_WEBHOOK_URL должен начинаться с https://")
+            if not self.max_webhook_secret:
+                raise ValueError(
+                    "MAX_MODE=webhook: задайте MAX_WEBHOOK_SECRET (5–256 символов A-Z a-z 0-9 _ -)"
+                )
+        return self
+
     @property
     def admin_ids(self) -> list[int]:
         return _parse_int_list(self.admin_ids_raw)
@@ -79,6 +103,22 @@ class Settings(BaseSettings):
     @property
     def allowed_user_ids(self) -> list[int]:
         return _parse_int_list(self.allowed_user_ids_raw)
+
+    @property
+    def max_admin_ids(self) -> list[int]:
+        return _parse_int_list(self.max_admin_ids_raw)
+
+    @property
+    def max_allowed_user_ids(self) -> list[int]:
+        return _parse_int_list(self.max_allowed_user_ids_raw)
+
+    @property
+    def telegram_enabled(self) -> bool:
+        return bool(self.bot_token.strip())
+
+    @property
+    def max_enabled(self) -> bool:
+        return bool(self.max_bot_token.strip())
 
     @property
     def llm_enabled(self) -> bool:

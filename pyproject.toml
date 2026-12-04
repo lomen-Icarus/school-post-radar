@@ -32,7 +32,7 @@ build-backend = "setuptools.build_meta"
 include = ["radar*"]
 
 [tool.setuptools.package-data]
-radar = ["db/migrations/*.sql"]
+radar = ["db/migrations/*.sql", "maxbot/*.pem"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

@@ -70,14 +70,9 @@ class SubscriberMiddleware(BaseMiddleware):
             self.settings.timezone,
         )
         if created:
-            from radar.pipeline.schedule import next_digest_after_settings_change
-            from radar.utils.timeutil import now_utc, to_iso
+            from radar.bot.services import init_new_subscriber
 
-            nxt = next_digest_after_settings_change(
-                now_utc(), sub.digest_times, sub.interval_days, sub.timezone
-            )
-            await repo.update_subscriber(self.db, sub.chat_id, next_digest_at=to_iso(nxt))
-            sub = await repo.get_subscriber(self.db, sub.chat_id) or sub
+            sub = await init_new_subscriber(self.db, sub, created)
         data["subscriber"] = sub
         data["subscriber_created"] = created
         return await handler(event, data)

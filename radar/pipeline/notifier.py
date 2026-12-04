@@ -5,11 +5,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
-from aiogram.types import LinkPreviewOptions
+from aiogram.types import InlineKeyboardMarkup, LinkPreviewOptions
 
 from radar.bot import formatting
 from radar.bot.keyboards import card_keyboard
@@ -19,12 +19,20 @@ from radar.db.connection import Database
 from radar.pipeline.schedule import next_digest_after_send
 from radar.utils.timeutil import humanize_local, now_utc
 
+if TYPE_CHECKING:
+    from radar.maxbot.client import MaxClient
+
 log = logging.getLogger(__name__)
 
 
 class Notifier:
-    def __init__(self, bot: Bot, db: Database, settings: Settings) -> None:
+    """Рассылка подписчикам Telegram (bot) и MAX (max_client); любой из них может быть не настроен."""
+
+    def __init__(
+        self, bot: Bot | None, db: Database, settings: Settings, *, max_client: MaxClient | None = None
+    ) -> None:
         self.bot = bot
+        self.max_client = max_client
         self.db = db
         self.settings = settings
         self._send_lock = asyncio.Lock()
@@ -38,30 +46,74 @@ class Notifier:
             pass
 
     # ------------------------------------------------------------ helpers
-    async def _send(self, chat_id: int, text: str, **kwargs: Any) -> int | None:
+    async def _send(
+        self, sub: repo.Subscriber, text: str, reply_markup: InlineKeyboardMarkup | None = None
+    ) -> int | str | None:
+        """Отправить сообщение подписчику в его мессенджер. None — если не отправлено (чат недоступен и т.п.)."""
+        if sub.platform == "max":
+            return await self._send_max(sub, text, reply_markup)
+        if self.bot is None:
+            log.debug("Telegram не настроен — пропускаю подписчика %s", sub.chat_id)
+            return None
+        kwargs: dict[str, Any] = {"reply_markup": reply_markup} if reply_markup is not None else {}
+        return await self._send_telegram(sub.chat_id, sub.platform_chat_id, text, **kwargs)
+
+    async def _send_telegram(self, chat_id: int, tg_chat_id: int, text: str, **kwargs: Any) -> int | None:
         """Отправить сообщение с обработкой лимитов Telegram. None — если чат недоступен."""
+        assert self.bot is not None
         for attempt in range(3):
             await asyncio.sleep(0.05)  # пауза ДО отправки: после send_message сразу фиксируем доставку
             try:
                 msg = await self.bot.send_message(
-                    chat_id, text, link_preview_options=LinkPreviewOptions(is_disabled=True), **kwargs
+                    tg_chat_id, text, link_preview_options=LinkPreviewOptions(is_disabled=True), **kwargs
                 )
                 return msg.message_id
             except TelegramRetryAfter as exc:
                 log.warning("Telegram: flood control, ждём %sс", exc.retry_after)
                 await asyncio.sleep(exc.retry_after + 0.5)
             except TelegramForbiddenError:
-                log.info("Чат %s заблокировал бота — ставим на паузу", chat_id)
+                log.info("Чат %s заблокировал бота — ставим на паузу", tg_chat_id)
                 await repo.update_subscriber(self.db, chat_id, is_active=0)
                 return None
             except TelegramBadRequest as exc:
                 if "chat not found" in str(exc).lower():
                     await repo.update_subscriber(self.db, chat_id, is_active=0)
                     return None
-                log.error("Telegram: не удалось отправить в %s: %s (попытка %d)", chat_id, exc, attempt + 1)
+                log.error(
+                    "Telegram: не удалось отправить в %s: %s (попытка %d)", tg_chat_id, exc, attempt + 1
+                )
                 if attempt == 2:
                     return None
                 await asyncio.sleep(1.0)
+        return None
+
+    async def _send_max(
+        self, sub: repo.Subscriber, text: str, reply_markup: InlineKeyboardMarkup | None
+    ) -> str | None:
+        from radar.maxbot.bot import address
+        from radar.maxbot.client import MaxApiError
+        from radar.maxbot.markup import to_max_attachments
+
+        if self.max_client is None:
+            log.debug("MAX не настроен — пропускаю подписчика %s", sub.chat_id)
+            return None
+        for attempt in range(3):
+            try:
+                mid = await self.max_client.send_message(
+                    text, attachments=to_max_attachments(reply_markup), **address(sub)
+                )
+                return mid or ""
+            except MaxApiError as exc:
+                if exc.chat_unavailable:
+                    log.info("MAX: чат %s недоступен (%s) — ставим на паузу", sub.platform_chat_id, exc.code)
+                    await repo.update_subscriber(self.db, sub.chat_id, is_active=0)
+                    return None
+                log.error(
+                    "MAX: не удалось отправить в %s: %s (попытка %d)", sub.platform_chat_id, exc, attempt + 1
+                )
+                if attempt == 2:
+                    return None
+                await asyncio.sleep(1.0 + attempt)
         return None
 
     def _filter_regions(self, items: list[repo.Candidate], enabled: set[str]) -> list[repo.Candidate]:
@@ -96,13 +148,15 @@ class Notifier:
             for sub in subs:
                 for c in await self._pending_for(sub):
                     mid = await self._send(
-                        sub.chat_id,
+                        sub,
                         formatting.format_card(c, sub.timezone),
                         reply_markup=card_keyboard(c.candidate_id, c.url),
                     )
                     if mid is None:
                         break
-                    await repo.record_delivery(self.db, sub.chat_id, c.owner_id, c.post_id, "instant", mid)
+                    await repo.record_delivery(
+                        self.db, sub.chat_id, c.owner_id, c.post_id, "instant", _int_or_none(mid)
+                    )
                     await self.db.commit()
                     sent += 1
         return sent
@@ -133,7 +187,7 @@ class Notifier:
             if not items:
                 if sub.notify_empty or manual:
                     await self._send(
-                        sub.chat_id,
+                        sub,
                         f"🏆 Новых достижений за последние {self._window_hours(sub)} ч не найдено.",
                     )
                 return 0
@@ -142,24 +196,26 @@ class Notifier:
             delivered = 0
             if sub.digest_format == "list":
                 for text, chunk_items in formatting.format_digest_list(items, sub.timezone, header):
-                    if await self._send(sub.chat_id, text) is None:
+                    if await self._send(sub, text) is None:
                         break
                     for c in chunk_items:
                         await repo.record_delivery(self.db, sub.chat_id, c.owner_id, c.post_id, channel, None)
                     await self.db.commit()
                     delivered += len(chunk_items)
             else:
-                if await self._send(sub.chat_id, header) is None:
+                if await self._send(sub, header) is None:
                     return 0
                 for c in items:
                     mid = await self._send(
-                        sub.chat_id,
+                        sub,
                         formatting.format_card(c, sub.timezone),
                         reply_markup=card_keyboard(c.candidate_id, c.url),
                     )
                     if mid is None:
                         break
-                    await repo.record_delivery(self.db, sub.chat_id, c.owner_id, c.post_id, channel, mid)
+                    await repo.record_delivery(
+                        self.db, sub.chat_id, c.owner_id, c.post_id, channel, _int_or_none(mid)
+                    )
                     delivered += 1
             await self.db.commit()
         return delivered
@@ -174,3 +230,8 @@ class Notifier:
             except Exception:  # один подписчик не должен ломать рассылку остальным
                 log.exception("Ошибка отправки дайджеста %s", sub.chat_id)
         return total
+
+
+def _int_or_none(mid: int | str | None) -> int | None:
+    """deliveries.message_id хранит id сообщения Telegram; у MAX id строковые (mid) — их не храним."""
+    return mid if isinstance(mid, int) else None

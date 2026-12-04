@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from dataclasses import dataclass, field
@@ -16,6 +17,18 @@ log = logging.getLogger(__name__)
 
 def profile_id_for_chat(chat_id: int) -> str:
     return f"telegram:chat:{chat_id}"
+
+
+def profile_id_for_platform(platform: str, platform_chat_id: int) -> str:
+    if platform == "telegram":
+        return profile_id_for_chat(platform_chat_id)
+    return f"{platform}:chat:{platform_chat_id}"
+
+
+# Внутренние chat_id подписчиков не из Telegram: ниже -2^62, чтобы не пересечься с id чатов Telegram
+# (те укладываются в 52 значащих бита). Выдаются по убыванию, см. 002_messenger_platforms.sql.
+FOREIGN_CHAT_ID_BASE = -(2**62)
+_foreign_id_lock = asyncio.Lock()
 
 
 # ----------------------------------------------------------------------------
@@ -41,6 +54,9 @@ class Subscriber:
     created_at: str
     updated_at: str
     last_seen_at: str | None
+    platform: str = "telegram"
+    platform_chat_id: int = 0
+    platform_chat_type: str | None = None
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> Subscriber:
@@ -61,6 +77,11 @@ class Subscriber:
             created_at=row["created_at"],
             updated_at=row["updated_at"],
             last_seen_at=row.get("last_seen_at"),
+            platform=row.get("platform") or "telegram",
+            platform_chat_id=int(
+                row["platform_chat_id"] if row.get("platform_chat_id") is not None else row["chat_id"]
+            ),
+            platform_chat_type=row.get("platform_chat_type"),
         )
 
 
@@ -90,17 +111,101 @@ async def upsert_subscriber(
     await db.execute(
         """
         INSERT INTO subscribers (chat_id, profile_id, username, first_name, digest_times, timezone,
-                                 created_at, updated_at, last_seen_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                 created_at, updated_at, last_seen_at, platform, platform_chat_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'telegram', ?)
         ON CONFLICT(chat_id) DO UPDATE SET
             username = excluded.username, first_name = excluded.first_name, last_seen_at = excluded.last_seen_at
         """,
-        (chat_id, profile_id, username, first_name, default_digest_times, default_timezone, now, now, now),
+        (
+            chat_id,
+            profile_id,
+            username,
+            first_name,
+            default_digest_times,
+            default_timezone,
+            now,
+            now,
+            now,
+            chat_id,
+        ),
     )
     await db.commit()
     sub = await get_subscriber(db, chat_id)
     assert sub is not None
     return sub, existing is None
+
+
+async def get_platform_subscriber(db: Database, platform: str, platform_chat_id: int) -> Subscriber | None:
+    row = await db.fetchone(
+        "SELECT * FROM subscribers WHERE platform = ? AND platform_chat_id = ?", (platform, platform_chat_id)
+    )
+    return Subscriber.from_row(row) if row else None
+
+
+async def upsert_platform_subscriber(
+    db: Database,
+    platform: str,
+    platform_chat_id: int,
+    chat_type: str | None,
+    username: str | None,
+    first_name: str | None,
+    default_digest_times: str,
+    default_timezone: str,
+) -> tuple[Subscriber, bool]:
+    """Подписчик другого мессенджера (MAX): внутренний chat_id выдаётся из отрицательного диапазона."""
+    if platform == "telegram":
+        return await upsert_subscriber(
+            db, platform_chat_id, username, first_name, default_digest_times, default_timezone
+        )
+    now = to_iso(now_utc())
+    async with _foreign_id_lock:  # один процесс: замок исключает выдачу одного id двум новым чатам
+        existing = await get_platform_subscriber(db, platform, platform_chat_id)
+        if existing is not None:
+            await db.execute(
+                "UPDATE subscribers SET username = ?, first_name = ?, last_seen_at = ?, "
+                "platform_chat_type = COALESCE(?, platform_chat_type) WHERE chat_id = ?",
+                (username, first_name, now, chat_type, existing.chat_id),
+            )
+            await db.commit()
+            sub = await get_subscriber(db, existing.chat_id)
+            assert sub is not None
+            return sub, False
+        lowest = await db.scalar(
+            "SELECT MIN(chat_id) FROM subscribers WHERE chat_id < ?", (FOREIGN_CHAT_ID_BASE,)
+        )
+        chat_id = int(lowest) - 1 if lowest is not None else FOREIGN_CHAT_ID_BASE - 1
+        profile_id = profile_id_for_platform(platform, platform_chat_id)
+        await db.execute(
+            "INSERT INTO notification_profiles (profile_id, default_enabled) VALUES (?, 1) "
+            "ON CONFLICT(profile_id) DO NOTHING",
+            (profile_id,),
+        )
+        await db.execute(
+            """
+            INSERT INTO subscribers (chat_id, profile_id, username, first_name, digest_times, timezone,
+                                     created_at, updated_at, last_seen_at,
+                                     platform, platform_chat_id, platform_chat_type)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                chat_id,
+                profile_id,
+                username,
+                first_name,
+                default_digest_times,
+                default_timezone,
+                now,
+                now,
+                now,
+                platform,
+                platform_chat_id,
+                chat_type,
+            ),
+        )
+        await db.commit()
+    sub = await get_subscriber(db, chat_id)
+    assert sub is not None
+    return sub, True
 
 
 async def update_subscriber(db: Database, chat_id: int, **fields: Any) -> None:
@@ -152,7 +257,9 @@ async def list_due_digests(db: Database, now: datetime) -> list[Subscriber]:
 async def count_subscribers(db: Database) -> dict[str, int]:
     row = await db.fetchone(
         "SELECT COUNT(*) AS total, SUM(is_active) AS active, "
-        "SUM(CASE WHEN mode = 'instant' AND is_active = 1 THEN 1 ELSE 0 END) AS instant FROM subscribers"
+        "SUM(CASE WHEN mode = 'instant' AND is_active = 1 THEN 1 ELSE 0 END) AS instant, "
+        "SUM(CASE WHEN platform = 'telegram' THEN 1 ELSE 0 END) AS telegram, "
+        "SUM(CASE WHEN platform = 'max' THEN 1 ELSE 0 END) AS max FROM subscribers"
     )
     return {k: int(v or 0) for k, v in (row or {}).items()}
 

@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 from html import escape
-from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from aiogram import F, Router
 from aiogram.filters import Command
@@ -10,13 +8,12 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
-from radar.bot import keyboards, texts
+from radar.bot import keyboards, services, texts
 from radar.bot.callbacks import FormatCb, MenuCb, ModeCb, SchedCb
 from radar.bot.handlers.common import edit_or_send, render_main
 from radar.db import repo
 from radar.db.connection import Database
-from radar.pipeline.schedule import next_digest_after_settings_change
-from radar.utils.timeutil import format_times, now_utc, parse_times, to_iso
+from radar.utils.timeutil import format_times, parse_times
 
 
 def build_router() -> Router:
@@ -27,18 +24,7 @@ def build_router() -> Router:
         custom_times = State()
         timezone = State()
 
-    async def _reschedule(db: Database, chat_id: int, **fields: Any) -> repo.Subscriber:
-        """Применить поля расписания и пересчитать next_digest_at от текущего момента."""
-        current = await repo.get_subscriber(db, chat_id)
-        assert current is not None
-        times = fields.get("digest_times", current.digest_times)
-        interval = int(fields.get("interval_days", current.interval_days))
-        tz_name = fields.get("timezone", current.timezone)
-        nxt = next_digest_after_settings_change(now_utc(), times, interval, tz_name)
-        await repo.update_subscriber(db, chat_id, next_digest_at=to_iso(nxt), **fields)
-        sub = await repo.get_subscriber(db, chat_id)
-        assert sub is not None
-        return sub
+    _reschedule = services.reschedule
 
     # ------------------------------------------------------------------ режим
     @router.callback_query(MenuCb.filter(F.section == "mode"))
@@ -152,9 +138,7 @@ def build_router() -> Router:
         await _apply_timezone(message, parts[1].strip(), db, subscriber)
 
     async def _apply_timezone(message: Message, raw: str, db: Database, subscriber: repo.Subscriber) -> None:
-        try:
-            ZoneInfo(raw)
-        except (ZoneInfoNotFoundError, ValueError):
+        if not services.valid_timezone(raw):
             await message.answer("⚠️ Неизвестный часовой пояс. Пример: <code>Europe/Moscow</code>")
             return
         sub = await _reschedule(db, subscriber.chat_id, timezone=raw)
@@ -172,7 +156,7 @@ def build_router() -> Router:
     async def cb_format(query: CallbackQuery, subscriber: repo.Subscriber) -> None:
         await edit_or_send(
             query,
-            "<b>📇 Формат дайджеста</b>\n\nКак присылать найденные достижения?",
+            services.FORMAT_SCREEN,
             keyboards.format_menu(subscriber),
         )
         await query.answer()
@@ -186,7 +170,7 @@ def build_router() -> Router:
         sub = await repo.get_subscriber(db, subscriber.chat_id) or subscriber
         await edit_or_send(
             query,
-            "<b>📇 Формат дайджеста</b>\n\nКак присылать найденные достижения?",
+            services.FORMAT_SCREEN,
             keyboards.format_menu(sub),
         )
         await query.answer("Сохранено")
@@ -197,7 +181,7 @@ def build_router() -> Router:
         sub = await repo.get_subscriber(db, subscriber.chat_id) or subscriber
         await edit_or_send(
             query,
-            "<b>📇 Формат дайджеста</b>\n\nКак присылать найденные достижения?",
+            services.FORMAT_SCREEN,
             keyboards.format_menu(sub),
         )
         await query.answer("Сохранено")

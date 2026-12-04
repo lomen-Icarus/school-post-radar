@@ -13,7 +13,10 @@ async def test_bootstrap_is_idempotent(settings):
     assert await db.fetchall("PRAGMA foreign_key_check") == []
     await db.close()
     db = await initialize_database(settings.db_path, settings.registry_seed_path)
-    assert await db.fetchall("SELECT version FROM schema_migrations") == [{"version": 1}]
+    assert await db.fetchall("SELECT version FROM schema_migrations ORDER BY version") == [
+        {"version": 1},
+        {"version": 2},
+    ]
     await db.close()
 
 

@@ -7,7 +7,7 @@ import logging
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
-from radar.bot import keyboards, texts
+from radar.bot import services
 from radar.db import repo
 from radar.db.connection import Database
 
@@ -43,8 +43,5 @@ async def edit_or_send(
 async def render_main(
     db: Database, event: Message | CallbackQuery, sub: repo.Subscriber, intro: str | None = None
 ) -> None:
-    regions = await repo.list_regions(db, sub.profile_id)
-    enabled = sum(1 for r in regions if r.enabled)
-    body = texts.settings_overview(sub, enabled, len(regions))
-    text = f"{intro}\n\n{body}" if intro else body
-    await edit_or_send(event, text, keyboards.main_menu(sub, enabled, len(regions)))
+    screen = await services.main_screen(db, sub, intro)
+    await edit_or_send(event, screen.text, screen.markup)

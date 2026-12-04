@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import signal
+from typing import Any
 
 from radar.bot.app import create_bot, create_dispatcher, setup_bot_commands
 from radar.classify.llm import ClaudeClassifier
 from radar.classify.service import Classifier
 from radar.config import Settings
 from radar.db.bootstrap import initialize_database
+from radar.maxbot.bot import MaxBot
+from radar.maxbot.client import MaxClient
+from radar.maxbot.runner import MaxRunner
 from radar.pipeline.notifier import Notifier
 from radar.pipeline.scanner import Scanner
 from radar.pipeline.scheduler import build_scheduler
@@ -70,16 +75,35 @@ async def _wait_idle(scanner: Scanner, notifier: Notifier, grace_seconds: float)
         log.warning("Фоновые задачи не завершились за %.0f с — останавливаем принудительно", grace_seconds)
 
 
+def build_max(settings: Settings) -> MaxClient | None:
+    if not settings.max_enabled:
+        return None
+    return MaxClient(settings.max_bot_token, api_base=settings.max_api_base)
+
+
 async def run(settings: Settings) -> None:
     setup_logging(settings.log_level)
+    if not settings.telegram_enabled and not settings.max_enabled:
+        raise SystemExit("Не задан ни BOT_TOKEN (Telegram), ни MAX_BOT_TOKEN (MAX) — боту некуда писать.")
     db = await initialize_database(settings.db_path, settings.registry_seed_path)
     vk = build_vk_client(settings)
     classifier = build_classifier(settings)
-    bot = create_bot(settings)
-    notifier = Notifier(bot, db, settings)
+    bot = create_bot(settings) if settings.telegram_enabled else None
+    max_client = build_max(settings)
+    notifier = Notifier(bot, db, settings, max_client=max_client)
     scanner = Scanner(db, vk, classifier, settings, on_new_candidates=notifier.deliver_instant)
-    dp = create_dispatcher(settings, db, scanner=scanner, notifier=notifier, classifier=classifier)
     scheduler = build_scheduler(settings, scanner, notifier, db)
+    dp = (
+        create_dispatcher(settings, db, scanner=scanner, notifier=notifier, classifier=classifier)
+        if bot is not None
+        else None
+    )
+    max_bot = (
+        MaxBot(max_client, db, settings, scanner=scanner, notifier=notifier, classifier=classifier)
+        if max_client is not None
+        else None
+    )
+    max_runner = MaxRunner(max_bot, settings) if max_bot is not None else None
 
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -89,24 +113,49 @@ async def run(settings: Settings) -> None:
         except NotImplementedError:  # Windows
             pass
 
-    polling_error: BaseException | None = None
+    failure: BaseException | None = None
     polling: asyncio.Task[None] | None = None
+    max_task: asyncio.Task[None] | None = None
     try:
-        await setup_bot_commands(bot, settings)
+        if bot is not None:
+            await setup_bot_commands(bot, settings)
         scheduler.start()
-        log.info("Бот запущен. Окна сканирования: %s (%s)", settings.scan_windows, settings.timezone)
-        polling = asyncio.create_task(dp.start_polling(bot, handle_signals=False))
+        channels = ", ".join(n for n, on in (("Telegram", bot), ("MAX", max_client)) if on is not None)
+        log.info(
+            "Бот запущен (%s). Окна сканирования: %s (%s)", channels, settings.scan_windows, settings.timezone
+        )
+        watched: set[asyncio.Task[Any]] = set()
+        if dp is not None and bot is not None:
+            polling = asyncio.create_task(dp.start_polling(bot, handle_signals=False))
+            watched.add(polling)
+        if max_runner is not None:
+            max_task = asyncio.create_task(max_runner.run())
+            watched.add(max_task)
         stopper = asyncio.create_task(stop_event.wait())
-        await asyncio.wait({polling, stopper}, return_when=asyncio.FIRST_COMPLETED)
+        while True:
+            done, _ = await asyncio.wait({*watched, stopper}, return_when=asyncio.FIRST_COMPLETED)
+            if stopper in done:
+                break
+            for task in done:
+                watched.discard(task)
+                if task.cancelled():
+                    continue
+                exc = task.exception()
+                if task is polling:
+                    failure = exc  # без опроса Telegram дальше работать нельзя
+                elif exc is not None:
+                    log.error("Бот MAX остановился с ошибкой — Telegram продолжает работу", exc_info=exc)
+            if polling is not None and polling.done():
+                break
+            if not watched:  # MAX выключился сам (например, неверный токен), а Telegram не настроен
+                break
         stopper.cancel()
-        if polling.done() and not polling.cancelled():
-            polling_error = polling.exception()
     finally:
         if scheduler.running:
             scheduler.pause()  # новые задачи не стартуют, текущие дорабатывают
             await _wait_idle(scanner, notifier, SHUTDOWN_GRACE_SECONDS)
             scheduler.shutdown(wait=False)
-        if polling is not None and not polling.done():
+        if dp is not None and polling is not None and not polling.done():
             try:
                 await dp.stop_polling()
             except RuntimeError:  # polling уже завершился
@@ -116,11 +165,27 @@ async def run(settings: Settings) -> None:
                 await polling
             except (asyncio.CancelledError, Exception):
                 pass
+        if max_runner is not None:
+            await max_runner.stop()
+        if max_task is not None and not max_task.done():
+            with contextlib.suppress(TimeoutError, asyncio.CancelledError, Exception):
+                await asyncio.wait_for(asyncio.shield(max_task), timeout=5)
+        if max_task is not None and not max_task.done():
+            max_task.cancel()
+            try:
+                await max_task
+            except (asyncio.CancelledError, Exception):
+                pass
+        if max_bot is not None:
+            await max_bot.wait_background(SHUTDOWN_GRACE_SECONDS)
         if vk is not None:
             await vk.close()
-        await bot.session.close()
+        if bot is not None:
+            await bot.session.close()
+        if max_client is not None:
+            await max_client.close()
         await db.close()
         log.info("Бот остановлен")
-    if polling_error is not None:
-        log.error("Опрос Telegram завершился с ошибкой", exc_info=polling_error)
-        raise polling_error
+    if failure is not None:
+        log.error("Опрос Telegram завершился с ошибкой", exc_info=failure)
+        raise failure
