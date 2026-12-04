@@ -386,15 +386,15 @@ async def test_rejected_telegram_token_exits_with_clear_message(settings, monkey
 
 
 async def test_max_feed_sport_and_region_buttons(db, settings, fake, client):
-    from radar.bot.callbacks import MenuCb, RegionPostsCb
+    from radar.bot.callbacks import KindCb, RegionPostsCb
     from tests.test_feed import KANASH, _cand
 
     await _cand(db, 1, mids=[KANASH])
     await _cand(db, 2, mids=[KANASH], kind="sport")
     bot = _bot(db, settings, client)
     await bot.handle_update(_message(61, "/start"))
-    await bot.handle_update(_callback(61, MenuCb(section="sport").pack()))
-    assert "отключены" in fake.answers()[-1]["json"]["notification"]
+    await bot.handle_update(_callback(61, KindCb(value="sport").pack()))
+    assert "Отключено: 🏅 Спорт" in fake.answers()[-1]["json"]["notification"]
     await bot.handle_update(_callback(61, RegionPostsCb().pack()))
     assert "Достижения по территории" in fake.answers()[-1]["json"]["message"]["text"]
     await bot.handle_update(_callback(61, RegionPostsCb(m=KANASH).pack()))

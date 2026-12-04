@@ -7,7 +7,8 @@ from aiogram.filters.callback_data import CallbackData
 
 class MenuCb(CallbackData, prefix="m"):
     section: (
-        str  # main | mode | sched | regions | status | help | pause | resume | format | empty | feed | sport
+        str  # main | mode | sched | regions | status | help | pause | resume | format | empty | feed | kinds
+        # | feed10 | pending (накопленное) | digest_now | history (уже отправленное) | sport (устар., → kinds)
     )
 
 
@@ -43,3 +44,31 @@ class RegionPostsCb(CallbackData, prefix="rp"):
 
     m: str = ""
     p: int = 0
+
+
+class KindCb(CallbackData, prefix="kd"):
+    """Настройка «Типы постов»: value — kind для переключения, «all» — включить все."""
+
+    value: str
+
+
+class PickCb(CallbackData, prefix="pk"):
+    """Подборка постов. Всё состояние — в самой кнопке, поэтому экран переживает перезапуск бота.
+
+    f — сценарий: n (накопленное, ещё не отправленное) | h (уже отправленное);
+    k — битовая маска типов (порядок radar.bot.picker.KINDS); p — период в днях (0 — всё время);
+    o — формат: c (карточки) | l (список) | k («Школа: ссылка»); r — битовая маска территорий
+    (порядок MUNICIPALITIES); s — сортировка: n (новые) | o (старые) | r (по территориям) | t (по типу);
+    n — сколько отправлять за раз: 0 (все) | 5 | 10; a — сдвиг следующей пачки (для уже отправленного);
+    v — экран: «» (подборка) | k | p | o | r | s | n (выбор параметра) | go (отправить).
+    """
+
+    f: str
+    k: int
+    p: int
+    o: str
+    r: int
+    s: str
+    n: int = 0
+    a: int = 0
+    v: str = ""

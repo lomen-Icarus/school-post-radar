@@ -11,6 +11,7 @@ from aiogram.types import CallbackQuery, Message
 from radar.bot import keyboards, services, texts
 from radar.bot.callbacks import FormatCb, MenuCb, ModeCb, SchedCb
 from radar.bot.handlers.common import edit_or_send, render_main
+from radar.config import Settings
 from radar.db import repo
 from radar.db.connection import Database
 from radar.utils.timeutil import format_times, parse_times
@@ -88,12 +89,12 @@ def build_router() -> Router:
 
     @router.message(ScheduleForm.custom_times, F.text, ~F.text.startswith("/"))
     async def on_custom_times(
-        message: Message, state: FSMContext, db: Database, subscriber: repo.Subscriber
+        message: Message, state: FSMContext, db: Database, subscriber: repo.Subscriber, settings: Settings
     ) -> None:
         raw = (message.text or "").strip()
         if raw.lower() == "отмена":
             await state.clear()
-            await render_main(db, message, subscriber, intro="Отменено.")
+            await render_main(db, message, subscriber, intro="Отменено.", settings=settings)
             return
         try:
             times = parse_times(raw)
@@ -118,12 +119,12 @@ def build_router() -> Router:
 
     @router.message(ScheduleForm.timezone, F.text, ~F.text.startswith("/"))
     async def on_timezone(
-        message: Message, state: FSMContext, db: Database, subscriber: repo.Subscriber
+        message: Message, state: FSMContext, db: Database, subscriber: repo.Subscriber, settings: Settings
     ) -> None:
         raw = (message.text or "").strip()
         if raw.lower() == "отмена":
             await state.clear()
-            await render_main(db, message, subscriber, intro="Отменено.")
+            await render_main(db, message, subscriber, intro="Отменено.", settings=settings)
             return
         await state.clear()
         await _apply_timezone(message, raw, db, subscriber)
@@ -146,10 +147,10 @@ def build_router() -> Router:
 
     @router.message(Command("cancel"))
     async def cmd_cancel(
-        message: Message, state: FSMContext, db: Database, subscriber: repo.Subscriber
+        message: Message, state: FSMContext, db: Database, subscriber: repo.Subscriber, settings: Settings
     ) -> None:
         await state.clear()
-        await render_main(db, message, subscriber, intro="Отменено.")
+        await render_main(db, message, subscriber, intro="Отменено.", settings=settings)
 
     # ---------------------------------------------------------------- формат
     @router.callback_query(MenuCb.filter(F.section == "format"))

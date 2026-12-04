@@ -5,7 +5,7 @@ from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
-from radar.bot import keyboards, services, texts
+from radar.bot import keyboards, texts
 from radar.bot.callbacks import MenuCb
 from radar.bot.handlers.common import edit_or_send, render_main
 from radar.config import Settings
@@ -24,19 +24,24 @@ def build_router() -> Router:
         subscriber: repo.Subscriber,
         subscriber_created: bool,
         state: FSMContext,
+        settings: Settings,
     ) -> None:
         await state.clear()
         first_name = message.from_user.first_name if message.from_user else None
         await render_main(
-            db, message, subscriber, intro=texts.welcome(first_name, subscriber_created, subscriber)
+            db,
+            message,
+            subscriber,
+            intro=texts.welcome(first_name, subscriber_created, subscriber),
+            settings=settings,
         )
 
     @router.message(Command("settings", "menu"))
     async def cmd_settings(
-        message: Message, db: Database, subscriber: repo.Subscriber, state: FSMContext
+        message: Message, db: Database, subscriber: repo.Subscriber, state: FSMContext, settings: Settings
     ) -> None:
         await state.clear()
-        await render_main(db, message, subscriber)
+        await render_main(db, message, subscriber, settings=settings)
 
     async def _help(db: Database, settings: Settings) -> str:
         stats = await repo.community_stats(db, settings.monitor_scope)
@@ -48,10 +53,10 @@ def build_router() -> Router:
 
     @router.callback_query(MenuCb.filter(F.section == "main"))
     async def cb_main(
-        query: CallbackQuery, db: Database, subscriber: repo.Subscriber, state: FSMContext
+        query: CallbackQuery, db: Database, subscriber: repo.Subscriber, state: FSMContext, settings: Settings
     ) -> None:
         await state.clear()
-        await render_main(db, query, subscriber)
+        await render_main(db, query, subscriber, settings=settings)
         await query.answer()
 
     @router.callback_query(MenuCb.filter(F.section == "help"))
@@ -60,31 +65,37 @@ def build_router() -> Router:
         await query.answer()
 
     @router.message(Command("pause"))
-    async def cmd_pause(message: Message, db: Database, subscriber: repo.Subscriber) -> None:
+    async def cmd_pause(
+        message: Message, db: Database, subscriber: repo.Subscriber, settings: Settings
+    ) -> None:
         await repo.update_subscriber(db, subscriber.chat_id, is_active=0)
         sub = await repo.get_subscriber(db, subscriber.chat_id)
-        await render_main(db, message, sub or subscriber, intro="⏸ Уведомления поставлены на паузу.")
+        await render_main(
+            db, message, sub or subscriber, intro="⏸ Уведомления поставлены на паузу.", settings=settings
+        )
 
     @router.message(Command("resume"))
-    async def cmd_resume(message: Message, db: Database, subscriber: repo.Subscriber) -> None:
+    async def cmd_resume(
+        message: Message, db: Database, subscriber: repo.Subscriber, settings: Settings
+    ) -> None:
         await repo.update_subscriber(db, subscriber.chat_id, is_active=1)
         sub = await repo.get_subscriber(db, subscriber.chat_id)
-        await render_main(db, message, sub or subscriber, intro="▶️ Уведомления возобновлены.")
+        await render_main(
+            db, message, sub or subscriber, intro="▶️ Уведомления возобновлены.", settings=settings
+        )
 
     @router.callback_query(MenuCb.filter(F.section.in_({"pause", "resume"})))
     async def cb_pause_resume(
-        query: CallbackQuery, callback_data: MenuCb, db: Database, subscriber: repo.Subscriber
+        query: CallbackQuery,
+        callback_data: MenuCb,
+        db: Database,
+        subscriber: repo.Subscriber,
+        settings: Settings,
     ) -> None:
         active = callback_data.section == "resume"
         await repo.update_subscriber(db, subscriber.chat_id, is_active=1 if active else 0)
         sub = await repo.get_subscriber(db, subscriber.chat_id) or subscriber
-        await render_main(db, query, sub)
+        await render_main(db, query, sub, settings=settings)
         await query.answer("Возобновлено" if active else "Пауза")
-
-    @router.callback_query(MenuCb.filter(F.section == "sport"))
-    async def cb_sport(query: CallbackQuery, db: Database, subscriber: repo.Subscriber) -> None:
-        sub, toast = await services.toggle_sport(db, subscriber)
-        await render_main(db, query, sub)
-        await query.answer(toast)
 
     return router

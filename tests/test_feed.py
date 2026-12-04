@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from radar.bot import formatting, services
-from radar.bot.callbacks import FormatCb, MenuCb, RegionPostsCb
+from radar.bot.callbacks import FormatCb, KindCb, MenuCb, RegionPostsCb
 from radar.db import repo
 from radar.pipeline.notifier import Notifier
 from radar.utils.timeutil import now_utc, to_iso
@@ -152,8 +152,8 @@ async def test_telegram_buttons_and_commands(db, tmp_path):
     dp, bot, session = await _make(db, settings)
     user, chat = User(id=5, is_bot=False, first_name="Оля"), Chat(id=5, type="private")
     await dp.feed_update(bot, _update(1, chat, user, "/start"))
-    assert "Спорт: присылать" in session.sent_texts()[-1]
-    await dp.feed_update(bot, _callback(2, chat, user, MenuCb(section="sport").pack()))
+    assert "Типы постов: все" in session.sent_texts()[-1]
+    await dp.feed_update(bot, _callback(2, chat, user, KindCb(value="sport").pack()))
     assert not (await repo.get_subscriber(db, 5)).include_sport
     await dp.feed_update(bot, _callback(3, chat, user, FormatCb(value="links").pack()))
     assert (await repo.get_subscriber(db, 5)).feed_format == "links"

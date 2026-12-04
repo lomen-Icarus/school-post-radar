@@ -18,7 +18,18 @@ from typing import Any
 from aiogram.filters.callback_data import CallbackData
 
 from radar.bot import formatting, keyboards, services, texts
-from radar.bot.callbacks import FeedbackCb, FormatCb, MenuCb, ModeCb, NoopCb, RegionCb, RegionPostsCb, SchedCb
+from radar.bot.callbacks import (
+    FeedbackCb,
+    FormatCb,
+    KindCb,
+    MenuCb,
+    ModeCb,
+    NoopCb,
+    PickCb,
+    RegionCb,
+    RegionPostsCb,
+    SchedCb,
+)
 from radar.classify.service import Classifier
 from radar.config import Settings
 from radar.db import repo
@@ -49,6 +60,7 @@ USER_COMMANDS = [
     ("digest", "Прислать накопленное сейчас"),
     ("posts", "Следующие 5 достижений"),
     ("region", "Достижения одного округа или города"),
+    ("sent", "Уже отправленное: подборка"),
     ("pause", "Пауза уведомлений"),
     ("resume", "Возобновить уведомления"),
     ("help", "Помощь"),
@@ -63,6 +75,8 @@ _CALLBACKS: dict[str, type[CallbackData]] = {
     "fmt": FormatCb,
     "fb": FeedbackCb,
     "noop": NoopCb,
+    "kd": KindCb,
+    "pk": PickCb,
 }
 SCAN_PROGRESS_EVERY = 5.0  # секунд между правками сообщения о ходе обхода
 
@@ -251,7 +265,7 @@ class MaxBot:
         elif state == "timezone":
             await self._on_timezone_input(ctx, text)
         else:
-            await self._show(ctx, await services.main_screen(self.db, sub, "Я отвечаю на команды и кнопки:"))
+            await self._show(ctx, await self._main_screen(self.db, sub, "Я отвечаю на команды и кнопки:"))
 
     async def _on_callback(self, update: dict[str, Any]) -> None:
         callback = update.get("callback") or {}
@@ -316,6 +330,11 @@ class MaxBot:
                 log.debug("MAX: ответ на кнопку не удался (%s), отправляем новое сообщение", exc)
         await self._send(ctx, screen.text, screen.markup)
 
+    async def _main_screen(
+        self, db: Database, sub: repo.Subscriber, intro: str | None = None
+    ) -> services.Screen:
+        return await services.main_screen(db, sub, intro, self.settings)
+
     async def _toast(self, ctx: Ctx, text: str) -> None:
         if not ctx.callback_id:
             return
@@ -334,7 +353,7 @@ class MaxBot:
             await self._cmd_start(ctx)
         elif name in ("settings", "menu"):
             self.states.pop(ctx.sub.chat_id, None)
-            await self._show(ctx, await services.main_screen(self.db, ctx.sub))
+            await self._show(ctx, await self._main_screen(self.db, ctx.sub))
         elif name == "help":
             await self._show(ctx, await services.help_screen(self.db, self.settings))
         elif name == "regions":
@@ -353,12 +372,14 @@ class MaxBot:
                 )
             else:
                 await self._show(ctx, await services.region_pick(self.db, ctx.sub))
+        elif name in ("sent", "history"):
+            await self._show(ctx, await services.start_pick(self.db, self.settings, ctx.sub, "h"))
         elif name in ("pause", "resume"):
             active = name == "resume"
             await repo.update_subscriber(self.db, ctx.sub.chat_id, is_active=1 if active else 0)
             sub = await services.refreshed(self.db, ctx.sub)
             intro = "▶️ Уведомления возобновлены." if active else "⏸ Уведомления поставлены на паузу."
-            await self._show(ctx, await services.main_screen(self.db, sub, intro))
+            await self._show(ctx, await self._main_screen(self.db, sub, intro))
         elif name == "tz":
             if arg:
                 await self._apply_timezone(ctx, arg)
@@ -367,14 +388,14 @@ class MaxBot:
                 await self._send(ctx, texts.ask_timezone())
         elif name == "cancel":
             self.states.pop(ctx.sub.chat_id, None)
-            await self._show(ctx, await services.main_screen(self.db, ctx.sub, "Отменено."))
+            await self._show(ctx, await self._main_screen(self.db, ctx.sub, "Отменено."))
         elif not ctx.is_group:
-            await self._show(ctx, await services.main_screen(self.db, ctx.sub, "Такой команды нет. Меню:"))
+            await self._show(ctx, await self._main_screen(self.db, ctx.sub, "Такой команды нет. Меню:"))
 
     async def _cmd_start(self, ctx: Ctx) -> None:
         self.states.pop(ctx.sub.chat_id, None)
         intro = texts.welcome(ctx.first_name if not ctx.is_group else None, ctx.created, ctx.sub)
-        await self._show(ctx, await services.main_screen(self.db, ctx.sub, intro))
+        await self._show(ctx, await self._main_screen(self.db, ctx.sub, intro))
 
     async def _admin_command(self, ctx: Ctx, name: str, arg: str) -> None:
         if name == "stats":
@@ -446,7 +467,7 @@ class MaxBot:
     async def _on_custom_times(self, ctx: Ctx, raw: str) -> None:
         if raw.lower() == "отмена":
             self.states.pop(ctx.sub.chat_id, None)
-            await self._show(ctx, await services.main_screen(self.db, ctx.sub, "Отменено."))
+            await self._show(ctx, await self._main_screen(self.db, ctx.sub, "Отменено."))
             return
         try:
             times = parse_times(raw)
@@ -465,7 +486,7 @@ class MaxBot:
     async def _on_timezone_input(self, ctx: Ctx, raw: str) -> None:
         if raw.lower() == "отмена":
             self.states.pop(ctx.sub.chat_id, None)
-            await self._show(ctx, await services.main_screen(self.db, ctx.sub, "Отменено."))
+            await self._show(ctx, await self._main_screen(self.db, ctx.sub, "Отменено."))
             return
         self.states.pop(ctx.sub.chat_id, None)
         await self._apply_timezone(ctx, raw)
@@ -484,7 +505,7 @@ class MaxBot:
             section = data.section
             if section == "main":
                 self.states.pop(sub.chat_id, None)
-                await self._show(ctx, await services.main_screen(db, sub))
+                await self._show(ctx, await self._main_screen(db, sub))
             elif section == "mode":
                 await self._show(ctx, services.mode_screen(sub))
             elif section == "sched":
@@ -500,16 +521,24 @@ class MaxBot:
             elif section == "empty":
                 await repo.update_subscriber(db, sub.chat_id, notify_empty=0 if sub.notify_empty else 1)
                 await self._show(ctx, services.format_screen(await services.refreshed(db, sub)), "Сохранено")
-            elif section == "feed":
+            elif section in ("feed", "feed10"):
                 await self._toast(ctx, "Отправляю…")
-                self.spawn(self.notifier.deliver_batch(sub, services.PAGE_SIZE))
-            elif section == "sport":
-                sub, toast = await services.toggle_sport(db, sub)
-                await self._show(ctx, await services.main_screen(db, sub), toast)
+                size = 10 if section == "feed10" else services.PAGE_SIZE
+                self.spawn(self.notifier.deliver_batch(sub, size))
+            elif section in ("kinds", "sport"):
+                await self._show(ctx, services.kinds_screen(sub))
+            elif section == "pending":
+                await self._show(ctx, await services.pending_screen(db, self.settings, sub))
+            elif section == "digest_now":
+                await self._toast(ctx, "Отправляю…")
+                self.spawn(self.notifier.deliver_digest(sub, manual=True))
+            elif section in ("pick", "history"):
+                flow = "h" if section == "history" else "n"
+                await self._show(ctx, await services.start_pick(db, self.settings, sub, flow))
             elif section in ("pause", "resume"):
                 active = section == "resume"
                 await repo.update_subscriber(db, sub.chat_id, is_active=1 if active else 0)
-                screen = await services.main_screen(db, await services.refreshed(db, sub))
+                screen = await self._main_screen(db, await services.refreshed(db, sub))
                 await self._show(ctx, screen, "Возобновлено" if active else "Пауза")
             else:
                 await self._toast(ctx, "Кнопка устарела — откройте /start")
@@ -542,6 +571,18 @@ class MaxBot:
             markup, toast = await services.apply_feedback(db, candidate, data.action, ctx.user_id)
             card = services.Screen(formatting.format_card(candidate, sub.timezone), markup)
             await self._show(ctx, card, toast)
+        elif isinstance(data, KindCb):
+            sub, toast = await services.toggle_kind(db, sub, data.value)
+            await self._show(ctx, services.kinds_screen(sub), toast)
+        elif isinstance(data, PickCb):
+            if data.v == "go":
+                if not data.k or not data.r:
+                    await self._toast(ctx, "Выберите хотя бы один тип и одну территорию")
+                    return
+                await self._toast(ctx, "Отправляю…")
+                self.spawn(self.notifier.deliver_pick(sub, data))
+            else:
+                await self._show(ctx, await services.pick_screen(db, self.settings, sub, data))
         elif isinstance(data, NoopCb):
             await self._toast(ctx, "Уже отмечено")
 
