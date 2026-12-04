@@ -18,7 +18,7 @@ KINDS = ("olympiad", "competition", "sport", "award", "admission", "trip", "othe
 HEADLINE_MAX = 120
 SUMMARY_MAX = 600
 REASON_MAX = 400
-MAX_TOKENS = 4096  # на Opus/Sonnet 5 лимит включает и размышления модели, поэтому запас нужен
+MAX_TOKENS = 8192  # на моделях 5-го поколения лимит включает и размышления модели, поэтому запас нужен
 
 
 class Verdict(BaseModel):
@@ -133,26 +133,31 @@ SYSTEM_PROMPT = """Ты помогаешь факультету вуза нах�
 
 
 def _supports_effort(model: str) -> bool:
-    """`output_config.effort` поддерживают Opus 4.5+ и Sonnet 4.6+/5; Haiku 4.5 и старые модели его отвергают."""
+    """`output_config.effort` поддерживают Opus 4.5+, Sonnet 4.6+ и Haiku 5.5; Haiku 4.5 и старые модели его отвергают."""
     name = model.lower()
-    if "haiku" in name or "claude-3" in name:
+    if "claude-3" in name or "haiku-4" in name:
         return False
     return "sonnet-4-5" not in name
+
+
+def _supports_fallbacks(model: str) -> bool:
+    """Серверных fallbacks при отказе у Haiku нет — параметр не отправляем, чтобы не ловить лишний 400."""
+    return "haiku" not in model.lower()
 
 
 class ClaudeClassifier:
     def __init__(
         self,
         *,
-        model: str = "claude-opus-5",
-        effort: str = "low",
+        model: str = "claude-haiku-5-5",
+        effort: str = "medium",
         use_fallbacks: bool = True,
         api_key: str | None = None,
         timeout: float = 90.0,
     ) -> None:
         self.model = model
         self.effort = effort
-        self._use_fallbacks = use_fallbacks
+        self._use_fallbacks = use_fallbacks and _supports_fallbacks(model)
         self._client = anthropic.AsyncAnthropic(api_key=api_key or None, timeout=timeout, max_retries=3)
 
     @property

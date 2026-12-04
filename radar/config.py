@@ -54,9 +54,9 @@ class Settings(BaseSettings):
     # Claude
     anthropic_api_key: str = ""
     # Имена CLASSIFIER_* выбраны, чтобы не пересекаться с переменными окружения CLAUDE_* других инструментов.
-    claude_model: str = Field(default="claude-opus-5", alias="CLASSIFIER_MODEL")
+    claude_model: str = Field(default="claude-haiku-5-5", alias="CLASSIFIER_MODEL")
     claude_effort: Literal["low", "medium", "high", "xhigh", "max"] = Field(
-        default="low", alias="CLASSIFIER_EFFORT"
+        default="medium", alias="CLASSIFIER_EFFORT"
     )
     claude_fallbacks: bool = Field(default=True, alias="CLASSIFIER_FALLBACKS")
     classifier_concurrency: int = Field(default=3, ge=1, le=10)

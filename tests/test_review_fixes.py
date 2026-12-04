@@ -69,6 +69,10 @@ def test_verdict_truncates_instead_of_rejecting():
 def test_effort_gating_and_request_shape():
     assert _supports_effort("claude-opus-5") and _supports_effort("claude-sonnet-5")
     assert not _supports_effort("claude-haiku-4-5") and not _supports_effort("claude-sonnet-4-5")
+    assert _supports_effort("claude-haiku-5-5")
+    req_h = ClaudeClassifier(model="claude-haiku-5-5", effort="medium", api_key="k")
+    assert req_h.build_request("t", [], None)["output_config"]["effort"] == "medium"
+    assert req_h._use_fallbacks is False
     req = ClaudeClassifier(model="claude-haiku-4-5", api_key="k").build_request("t", ["Школа"], "Канашский")
     assert "effort" not in req["output_config"] and req["output_config"]["format"]["type"] == "json_schema"
     req2 = ClaudeClassifier(model="claude-opus-5", effort="low", api_key="k").build_request("t", [], None)
