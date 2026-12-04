@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from radar.classify.service import ClassificationResult, Classifier
+from radar.classify.service import ClassificationResult, Classifier, LlmUnavailable
 from radar.config import Settings
 from radar.db import repo
 from radar.db.connection import Database
@@ -328,6 +328,8 @@ class Scanner:
             municipality = ", ".join(BY_ID[m].name for m in target.municipality_ids if m in BY_ID) or None
             try:
                 result = await self.classifier.classify(post.text, target.school_names, municipality)
+            except LlmUnavailable:  # причина уже в логе одной строкой; пост подождёт перепроверки
+                return target, post, None
             except Exception as exc:  # оставляем пост неклассифицированным, попробуем позже
                 log.warning("Классификация %s не удалась: %s", post.url, exc)
                 return target, post, None
@@ -374,16 +376,43 @@ class Scanner:
 
     async def retry_unclassified(self, limit: int = 100) -> int:
         """Повторная классификация постов, для которых модель ранее не ответила."""
-        if self._lock.locked():
-            return 0  # тик или полный обход уже классифицируют — не дублируем запросы к модели
+        if self._lock.locked() or self.classifier.auth_blocked:
+            return 0  # тик/обход уже классифицируют, или ключ модели только что не приняли
         async with self._lock:
-            return await self._retry_unclassified_inner(limit)
+            return (await self._retry_unclassified_inner(limit)).achievements
 
-    async def _retry_unclassified_inner(self, limit: int) -> int:
+    async def reclassify_all(
+        self,
+        progress: Callable[[int, int, TickStats], Awaitable[None]] | None = None,
+        batch: int = 100,
+    ) -> tuple[TickStats, int]:
+        """Перепроверить моделью все отложенные посты за LOOKBACK_HOURS (команда /reclassify).
+
+        Возвращает итог и сколько постов осталось непроверенными (например, если ключ модели не принят).
+        """
+        total = TickStats()
+        async with self._lock:
+            since = now_utc() - timedelta(hours=self.settings.lookback_hours)
+            pending_total = await repo.count_unclassified_posts(self.db, since)
+            while not self.classifier.auth_blocked:
+                stats = await self._retry_unclassified_inner(batch)
+                total.processed += stats.processed
+                total.classified += stats.classified
+                total.achievements += stats.achievements
+                total.new_candidate_ids.extend(stats.new_candidate_ids)
+                if progress is not None and stats.processed:
+                    await progress(total.processed, pending_total, total)
+                if stats.processed == 0 or stats.classified == 0:
+                    break  # всё проверено, или модель не отвечает — не крутимся вхолостую
+            left = await repo.count_unclassified_posts(self.db, since)
+        return total, left
+
+    async def _retry_unclassified_inner(self, limit: int) -> TickStats:
+        stats = TickStats()
         since = now_utc() - timedelta(hours=self.settings.lookback_hours)
         rows = await repo.list_unclassified_posts(self.db, since, limit)
         if not rows:
-            return 0
+            return stats
         targets = {
             t.community_key: t for t in await repo.list_scan_targets(self.db, self.settings.monitor_scope)
         }
@@ -408,11 +437,11 @@ class Scanner:
                 post_type="post",
             )
             pending.append((target, post))
-        stats = TickStats()
-        found = await self._classify_new(pending, stats)
+        stats.processed = len(pending)
+        await self._classify_new(pending, stats)
         if stats.new_candidate_ids:
             await self._notify_new(stats.new_candidate_ids)
-        return found
+        return stats
 
 
 def schedule_run_end(run: repo.ScanRun) -> datetime:

@@ -46,6 +46,8 @@ def build_scheduler(
         id="retry_unclassified",
         max_instances=1,
         coalesce=True,
+        # Первый раз — через минуту после запуска: после замены ключа модели не ждать 15 минут.
+        next_run_time=now_utc() + timedelta(minutes=1),
     )
 
     async def maintenance() -> None:

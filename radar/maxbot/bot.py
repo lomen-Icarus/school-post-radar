@@ -51,7 +51,7 @@ USER_COMMANDS = [
     ("resume", "Возобновить уведомления"),
     ("help", "Помощь"),
 ]
-ADMIN_COMMANDS = {"scan_now", "resolve", "stats", "check"}
+ADMIN_COMMANDS = {"scan_now", "reclassify", "resolve", "stats", "check"}
 _CALLBACKS: dict[str, type[CallbackData]] = {
     "m": MenuCb,
     "mode": ModeCb,
@@ -370,6 +370,11 @@ class MaxBot:
             await self._send(ctx, await services.resolve_text(self.db, self.settings, self.scanner))
         elif name == "check":
             await self._send(ctx, await services.check_text(arg, self.classifier, self.scanner))
+        elif name == "reclassify":
+            if not self.classifier.llm_enabled:
+                await self._send(ctx, "⚠️ ANTHROPIC_API_KEY не задан — проверять моделью нечего.")
+                return
+            self.spawn(self._reclassify(ctx))
         elif name == "scan_now":
             if self.scanner.vk is None:
                 await self._send(ctx, "⚠️ VK_ACCESS_TOKEN не задан — сканирование невозможно.")
@@ -399,6 +404,30 @@ class MaxBot:
             await edit(f"❌ Ошибка: {escape(str(exc))[:500]}")
             return
         await edit(services.scan_done_text(stats))
+
+    async def _reclassify(self, ctx: Ctx) -> None:
+        mid = await self._send(ctx, "🧠 Проверяю отложенные посты моделью…")
+        last = 0.0
+
+        async def edit(text: str) -> None:
+            if mid is None:
+                return
+            with contextlib.suppress(MaxApiError):
+                await self.client.edit_message(mid, text, chat_key=chat_key(ctx.sub))
+
+        async def progress(done: int, total: int, stats: TickStats) -> None:
+            nonlocal last
+            if time.monotonic() - last >= SCAN_PROGRESS_EVERY:
+                last = time.monotonic()
+                await edit(services.reclassify_progress_text(done, total, stats))
+
+        try:
+            stats, left = await self.scanner.reclassify_all(progress)
+        except Exception as exc:
+            log.exception("MAX reclassify failed")
+            await edit(f"❌ Ошибка: {escape(str(exc))[:500]}")
+            return
+        await edit(services.reclassify_done_text(stats, left, self.classifier.auth_error))
 
     # ---------------------------------------------------------------- ввод
     async def _on_custom_times(self, ctx: Ctx, raw: str) -> None:

@@ -653,6 +653,15 @@ async def list_unclassified_posts(db: Database, since: datetime, limit: int = 20
     )
 
 
+async def count_unclassified_posts(db: Database, since: datetime) -> int:
+    return int(
+        await db.scalar(
+            "SELECT COUNT(*) FROM posts WHERE classified_at IS NULL AND published_at >= ?", (to_iso(since),)
+        )
+        or 0
+    )
+
+
 async def purge_old_posts(db: Database, older_than: datetime) -> int:
     """Удалить кандидатов, посты и записи о доставках старше порога (они вне любого окна доставки)."""
     cutoff = to_iso(older_than)

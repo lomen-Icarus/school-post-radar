@@ -187,3 +187,16 @@ async def test_startup_drops_stale_webhook(db, tmp_path):
     await setup_bot_commands(bot, settings)
     deletes = [m for m in session.requests if isinstance(m, DeleteWebhook)]
     assert len(deletes) == 1 and not deletes[0].drop_pending_updates
+
+
+async def test_reclassify_command_for_admin_only(db, tmp_path):
+    settings = Settings(bot_token="1:test", ADMIN_IDS="111", DB_PATH=str(tmp_path / "x.sqlite"))
+    dp, bot, session = await _make(db, settings)
+    await dp.feed_update(
+        bot,
+        _update(1, Chat(id=999, type="private"), User(id=999, is_bot=False, first_name="X"), "/reclassify"),
+    )
+    assert session.sent_texts() == []
+    admin = User(id=111, is_bot=False, first_name="Админ")
+    await dp.feed_update(bot, _update(2, Chat(id=111, type="private"), admin, "/reclassify"))
+    assert any("ANTHROPIC_API_KEY не задан" in t for t in session.sent_texts())

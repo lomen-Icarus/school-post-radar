@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass, field
+
+import anthropic
 
 from radar.classify import keywords
 from radar.classify.llm import ClaudeClassifier, Verdict
@@ -12,6 +15,11 @@ from radar.classify.llm import ClaudeClassifier, Verdict
 log = logging.getLogger(__name__)
 
 KEYWORD_VERSION = "keywords-v1"
+AUTH_PAUSE_SECONDS = 600
+
+
+class LlmUnavailable(RuntimeError):
+    """Модель сейчас недоступна по нашей вине (ключ не принят) — пост остаётся на перепроверку."""
 
 
 @dataclass
@@ -36,6 +44,15 @@ class Classifier:
         self._llm = llm
         self._sem = asyncio.Semaphore(concurrency)
         self.min_confidence = min_confidence
+        self._auth_failed_at: float | None = None
+        self.auth_error: str | None = None
+
+    @property
+    def auth_blocked(self) -> bool:
+        """Ключ Anthropic недавно не приняли: не тратим запросы, пока не пройдёт пауза."""
+        return (
+            self._auth_failed_at is not None and time.monotonic() - self._auth_failed_at < AUTH_PAUSE_SECONDS
+        )
 
     @property
     def llm_enabled(self) -> bool:
@@ -74,8 +91,23 @@ class Classifier:
                 classifier_version=KEYWORD_VERSION,
                 reason="только ключевые слова",
             )
-        async with self._sem:
-            verdict: Verdict = await self._llm.classify(text, school_names, municipality)
+        if self.auth_blocked:
+            raise LlmUnavailable(self.auth_error or "ключ Anthropic не принят")
+        try:
+            async with self._sem:
+                verdict: Verdict = await self._llm.classify(text, school_names, municipality)
+        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as exc:
+            first = not self.auth_blocked
+            self._auth_failed_at = time.monotonic()
+            self.auth_error = (
+                f"Anthropic не принял ANTHROPIC_API_KEY (HTTP {exc.status_code}). Проверьте ключ и баланс на "
+                f"console.anthropic.com; посты подождут, повтор через {AUTH_PAUSE_SECONDS // 60} мин."
+            )
+            if first:
+                log.error(self.auth_error)
+            raise LlmUnavailable(self.auth_error) from None
+        self._auth_failed_at = None
+        self.auth_error = None
         is_ach = verdict.is_achievement and verdict.about_students
         return ClassificationResult(
             is_achievement=is_ach,

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import contextlib
 import logging
+import time
 from html import escape
 
 from aiogram import Router
@@ -55,6 +57,31 @@ def build_router(settings: Settings) -> Router:
             await status.edit_text(f"❌ Ошибка: {escape(str(exc))[:500]}")
             return
         await status.edit_text(services.scan_done_text(stats))
+
+    @router.message(Command("reclassify"))
+    async def cmd_reclassify(message: Message, scanner: Scanner) -> None:
+        """Сразу прогнать через модель все отложенные посты (например, после замены ключа Anthropic)."""
+        if not scanner.classifier.llm_enabled:
+            await message.answer("⚠️ ANTHROPIC_API_KEY не задан — проверять моделью нечего.")
+            return
+        status = await message.answer("🧠 Проверяю отложенные посты моделью…")
+        last = 0.0
+
+        async def progress(done: int, total: int, stats: TickStats) -> None:
+            nonlocal last
+            if time.monotonic() - last < 5:
+                return
+            last = time.monotonic()
+            with contextlib.suppress(Exception):
+                await status.edit_text(services.reclassify_progress_text(done, total, stats))
+
+        try:
+            stats, left = await scanner.reclassify_all(progress)
+        except Exception as exc:
+            log.exception("reclassify failed")
+            await status.edit_text(f"❌ Ошибка: {escape(str(exc))[:500]}")
+            return
+        await status.edit_text(services.reclassify_done_text(stats, left, scanner.classifier.auth_error))
 
     @router.message(Command("resolve"))
     async def cmd_resolve(message: Message, scanner: Scanner, db: Database, settings: Settings) -> None:

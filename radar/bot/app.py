@@ -31,6 +31,7 @@ USER_COMMANDS = [
 ADMIN_COMMANDS = [
     *USER_COMMANDS,
     BotCommand(command="scan_now", description="Полный обход сообществ сейчас"),
+    BotCommand(command="reclassify", description="Проверить моделью отложенные посты"),
     BotCommand(command="resolve", description="Разрешить короткие адреса ВК"),
     BotCommand(command="stats", description="Статистика бота"),
     BotCommand(command="check", description="Проверить классификатор на посте"),

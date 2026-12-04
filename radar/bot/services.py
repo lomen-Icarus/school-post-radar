@@ -154,6 +154,8 @@ async def build_status(db: Database, settings: Settings, scanner: Scanner, sub: 
         lines.append("Режим: ⚡ сразу")
     llm = "Claude" if scanner.classifier.llm_enabled else "только ключевые слова"
     lines.append(f"Классификатор: {escape(llm)}")
+    if scanner.classifier.auth_error:
+        lines.append(f"⚠️ {escape(scanner.classifier.auth_error)}")
     if scanner.last_error:
         lines.append(f"⚠️ Последняя ошибка: {escape(scanner.last_error[:200])}")
     return "\n".join(lines)
@@ -261,6 +263,24 @@ async def check_text(arg: str, classifier: Classifier, scanner: Scanner) -> str:
         f"<i>{escape(result.reason)}</i>\n"
         f"Ключевые слова: {escape(', '.join(result.keyword_hits) or '—')} · {escape(result.classifier_version)}"
     )
+
+
+def reclassify_progress_text(done: int, total: int, stats: Any) -> str:
+    return f"🧠 Проверка постов моделью: {done}/{total} · достижений {stats.achievements}"
+
+
+def reclassify_done_text(stats: Any, left: int, auth_error: str | None) -> str:
+    text = (
+        f"✅ Проверено постов: {stats.processed} · классифицировано {stats.classified} · "
+        f"новых достижений {stats.achievements}"
+    )
+    if left:
+        text += f"\n⏳ Осталось непроверенными: {left}"
+    if auth_error:
+        text += f"\n⚠️ {escape(auth_error)}"
+    elif stats.achievements:
+        text += "\nНайденное придёт по вашему режиму доставки; сразу — командой /digest."
+    return text
 
 
 def scan_progress_text(done: int, total: int, stats: Any) -> str:
