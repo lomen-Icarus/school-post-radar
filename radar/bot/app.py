@@ -24,6 +24,8 @@ USER_COMMANDS = [
     BotCommand(command="regions", description="Территории"),
     BotCommand(command="status", description="Что происходит сейчас"),
     BotCommand(command="digest", description="Прислать накопленное сейчас"),
+    BotCommand(command="posts", description="Следующие 5 достижений"),
+    BotCommand(command="region", description="Достижения одного округа или города"),
     BotCommand(command="pause", description="Пауза уведомлений"),
     BotCommand(command="resume", description="Возобновить уведомления"),
     BotCommand(command="help", description="Помощь"),

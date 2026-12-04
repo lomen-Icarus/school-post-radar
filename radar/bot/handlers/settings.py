@@ -165,9 +165,7 @@ def build_router() -> Router:
     async def cb_format_set(
         query: CallbackQuery, callback_data: FormatCb, db: Database, subscriber: repo.Subscriber
     ) -> None:
-        if callback_data.value in ("cards", "list"):
-            await repo.update_subscriber(db, subscriber.chat_id, digest_format=callback_data.value)
-        sub = await repo.get_subscriber(db, subscriber.chat_id) or subscriber
+        sub = await services.set_feed_format(db, subscriber, callback_data.value)
         await edit_or_send(
             query,
             services.FORMAT_SCREEN,

@@ -15,18 +15,22 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from aiogram.types import InlineKeyboardMarkup
 
-from radar.bot import keyboards, texts
+from radar.bot import formatting, keyboards, texts
 from radar.classify.service import Classifier
 from radar.config import Settings
 from radar.db import repo
 from radar.db.connection import Database
 from radar.pipeline import schedule
+from radar.pipeline.notifier import filter_for_subscriber
 from radar.pipeline.scanner import Scanner
+from radar.registry.municipalities import BY_ID
 from radar.utils.timeutil import from_iso, humanize_local, now_utc, to_iso, tz
 from radar.vk.client import VkClient
 from radar.vk.models import parse_post
 
 FORMAT_SCREEN = "<b>📇 Формат дайджеста</b>\n\nКак присылать найденные достижения?"
+PAGE_SIZE = 5
+REGION_DAYS = 7  # глубина просмотра достижений одной территории
 
 
 @dataclass
@@ -118,9 +122,7 @@ async def build_status(db: Database, settings: Settings, scanner: Scanner, sub: 
     found = await repo.count_candidates_since(db, since, settings.min_confidence)
     pending = await repo.list_pending_for_chat(db, sub.chat_id, since, settings.min_confidence, limit=500)
     enabled = await repo.enabled_region_ids(db, sub.profile_id)
-    pending_for_me = [
-        c for c in pending if not c.municipality_ids or any(m in enabled for m in c.municipality_ids)
-    ]
+    pending_for_me = filter_for_subscriber(pending, enabled, include_sport=sub.include_sport)
 
     lines = ["<b>📊 Статус</b>", ""]
     active = schedule.active_window(now_utc(), scanner.windows, tz(settings.timezone))
@@ -159,6 +161,74 @@ async def build_status(db: Database, settings: Settings, scanner: Scanner, sub: 
     if scanner.last_error:
         lines.append(f"⚠️ Последняя ошибка: {escape(scanner.last_error[:200])}")
     return "\n".join(lines)
+
+
+async def set_feed_format(db: Database, sub: repo.Subscriber, value: str) -> repo.Subscriber:
+    """cards / list / links: links — тот же компактный список, но строками «Школа: ссылка»."""
+    if value == "cards":
+        await repo.update_subscriber(db, sub.chat_id, digest_format="cards")
+    elif value in ("list", "links"):
+        style = "links" if value == "links" else "titles"
+        await repo.update_subscriber(db, sub.chat_id, digest_format="list", list_style=style)
+    return await refreshed(db, sub)
+
+
+async def toggle_sport(db: Database, sub: repo.Subscriber) -> tuple[repo.Subscriber, str]:
+    await repo.update_subscriber(db, sub.chat_id, include_sport=0 if sub.include_sport else 1)
+    fresh = await refreshed(db, sub)
+    return fresh, (
+        "Спортивные достижения включены" if fresh.include_sport else "Спортивные достижения отключены"
+    )
+
+
+# --------------------------------------------------------- по территории
+def find_municipality(query: str) -> str | None:
+    """Территория по началу названия: «канаш» → Канашский округ (город Канаш — если явно «г.» / «город»)."""
+    q = query.strip().lower().replace("ё", "е")
+    if not q:
+        return None
+    for m in BY_ID.values():
+        if q in (m.municipality_id, m.name.lower().replace("ё", "е"), m.short_name.lower().replace("ё", "е")):
+            return m.municipality_id
+    matches = [
+        m
+        for m in BY_ID.values()
+        if m.short_name.lower().replace("ё", "е").startswith(q)
+        or m.name.lower().replace("ё", "е").startswith(q)
+    ]
+    return matches[0].municipality_id if len(matches) == 1 else None
+
+
+async def region_pick(db: Database, sub: repo.Subscriber) -> Screen:
+    regions = await repo.list_regions(db, sub.profile_id)
+    return Screen(texts.region_pick_screen(), keyboards.region_pick_menu(regions))
+
+
+async def region_posts_screen(
+    db: Database, settings: Settings, sub: repo.Subscriber, municipality_id: str, page: int = 0
+) -> Screen:
+    """Достижения одной территории за REGION_DAYS дней, по 5 на страницу, одним сообщением.
+
+    Это просмотр: доставкой не отмечается и на дайджест не влияет. Отключённый спорт скрывается и здесь.
+    """
+    region = BY_ID.get(municipality_id)
+    if region is None:
+        return await region_pick(db, sub)
+    since = now_utc() - timedelta(days=REGION_DAYS)
+    items = await repo.list_recent_for_municipality(db, municipality_id, since, settings.min_confidence)
+    if not sub.include_sport:
+        items = [c for c in items if c.kind != "sport"]
+    page = max(0, page)
+    chunk = items[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
+    title = f"<b>📍 {escape(region.name)}</b> · за {REGION_DAYS} дн.: {len(items)}"
+    if not chunk:
+        text = title + "\n\nЗа это время достижений не найдено."
+    else:
+        first, last = page * PAGE_SIZE + 1, page * PAGE_SIZE + len(chunk)
+        header = f"{title} · показаны {first}–{last}"
+        text = formatting.region_page(chunk, sub.timezone, header)
+    has_more = (page + 1) * PAGE_SIZE < len(items)
+    return Screen(text, keyboards.region_posts_menu(municipality_id, page, has_more))
 
 
 # ------------------------------------------------------------- обратная связь

@@ -3,7 +3,7 @@ from __future__ import annotations
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
-from radar.bot.callbacks import FeedbackCb, FormatCb, MenuCb, ModeCb, NoopCb, RegionCb, SchedCb
+from radar.bot.callbacks import FeedbackCb, FormatCb, MenuCb, ModeCb, NoopCb, RegionCb, RegionPostsCb, SchedCb
 from radar.db.repo import RegionState, Subscriber
 
 
@@ -14,13 +14,18 @@ def main_menu(sub: Subscriber, enabled_regions: int, total_regions: int) -> Inli
     kb.button(text="🕐 Расписание", callback_data=MenuCb(section="sched"))
     kb.button(text=f"🗺 Территории {enabled_regions}/{total_regions}", callback_data=MenuCb(section="regions"))
     kb.button(text="📇 Формат", callback_data=MenuCb(section="format"))
+    kb.button(text="📥 5 постов", callback_data=MenuCb(section="feed"))
+    kb.button(text="📍 По округу", callback_data=RegionPostsCb())
+    kb.button(
+        text="🏅 Спорт: вкл" if sub.include_sport else "🚫 Спорт: выкл", callback_data=MenuCb(section="sport")
+    )
     kb.button(text="📊 Статус", callback_data=MenuCb(section="status"))
     if sub.is_active:
         kb.button(text="⏸ Пауза", callback_data=MenuCb(section="pause"), style="danger")
     else:
         kb.button(text="▶️ Возобновить", callback_data=MenuCb(section="resume"), style="success")
     kb.button(text="❓ Помощь", callback_data=MenuCb(section="help"))
-    kb.adjust(1, 2, 2, 2)
+    kb.adjust(1, 2, 2, 2, 2, 1)
     return kb.as_markup()
 
 
@@ -106,9 +111,10 @@ def format_menu(sub: Subscriber) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     for value, label in (
         ("cards", "📇 Карточки — по одной на достижение, с кнопками"),
-        ("list", "📋 Список — компактно, одним сообщением"),
+        ("list", "📋 Список — заголовки одним сообщением"),
+        ("links", "🔗 Школа: ссылка — одним сообщением"),
     ):
-        mark = "✅ " if sub.digest_format == value else ""
+        mark = "✅ " if sub.feed_format == value else ""
         kb.button(text=f"{mark}{label}", callback_data=FormatCb(value=value))
     kb.adjust(1)
     kb.row(
@@ -158,4 +164,60 @@ def card_keyboard(
                 style="success",
             ),
         )
+    return kb.as_markup()
+
+
+def more_keyboard(rest: int) -> InlineKeyboardMarkup | None:
+    """Под выдачей по 5: «Ещё 5», пока есть что показать."""
+    if rest <= 0:
+        return None
+    kb = InlineKeyboardBuilder()
+    kb.button(text=f"📥 Ещё {min(5, rest)}", callback_data=MenuCb(section="feed"))
+    kb.button(text="⚙️ Меню", callback_data=MenuCb(section="main"))
+    kb.adjust(2)
+    return kb.as_markup()
+
+
+def region_pick_menu(regions: list[RegionState]) -> InlineKeyboardMarkup:
+    """Все 23 территории (города сверху) — для просмотра достижений одной из них."""
+    kb = InlineKeyboardBuilder()
+    cities = [r for r in regions if r.municipality_type == "city"]
+    okrugs = [r for r in regions if r.municipality_type == "okrug"]
+    for r in cities:
+        kb.row(
+            InlineKeyboardButton(
+                text=f"🏙 {r.short_name}", callback_data=RegionPostsCb(m=r.municipality_id).pack()
+            )
+        )
+    buttons = [
+        InlineKeyboardButton(text=r.short_name, callback_data=RegionPostsCb(m=r.municipality_id).pack())
+        for r in okrugs
+    ]
+    for i in range(0, len(buttons), 2):
+        kb.row(*buttons[i : i + 2])
+    back_row(kb)
+    return kb.as_markup()
+
+
+def region_posts_menu(municipality_id: str, page: int, has_more: bool) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    nav: list[InlineKeyboardButton] = []
+    if page > 0:
+        nav.append(
+            InlineKeyboardButton(
+                text="◀️ Новее", callback_data=RegionPostsCb(m=municipality_id, p=page - 1).pack()
+            )
+        )
+    if has_more:
+        nav.append(
+            InlineKeyboardButton(
+                text="Старее ▶️", callback_data=RegionPostsCb(m=municipality_id, p=page + 1).pack()
+            )
+        )
+    if nav:
+        kb.row(*nav)
+    kb.row(
+        InlineKeyboardButton(text="📍 Другая территория", callback_data=RegionPostsCb().pack()),
+        InlineKeyboardButton(text="⚙️ Меню", callback_data=MenuCb(section="main").pack()),
+    )
     return kb.as_markup()

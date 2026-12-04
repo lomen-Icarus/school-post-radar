@@ -12,7 +12,7 @@ from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, Teleg
 from aiogram.types import InlineKeyboardMarkup, LinkPreviewOptions
 
 from radar.bot import formatting
-from radar.bot.keyboards import card_keyboard
+from radar.bot.keyboards import card_keyboard, more_keyboard
 from radar.config import Settings
 from radar.db import repo
 from radar.db.connection import Database
@@ -117,13 +117,7 @@ class Notifier:
         return None
 
     def _filter_regions(self, items: list[repo.Candidate], enabled: set[str]) -> list[repo.Candidate]:
-        out: list[repo.Candidate] = []
-        for c in items:
-            if not c.municipality_ids:
-                out.append(c)  # территория неизвестна — показываем всем
-            elif any(m in enabled for m in c.municipality_ids):
-                out.append(c)
-        return out
+        return filter_for_subscriber(items, enabled, include_sport=True)
 
     def _window_hours(self, sub: repo.Subscriber) -> int:
         """Глубина выборки: не меньше LOOKBACK_HOURS, а для редких дайджестов — весь интервал с запасом."""
@@ -135,7 +129,7 @@ class Notifier:
         since = now_utc() - timedelta(hours=self._window_hours(sub))
         items = await repo.list_pending_for_chat(self.db, sub.chat_id, since, self.settings.min_confidence)
         enabled = await repo.enabled_region_ids(self.db, sub.profile_id)
-        return self._filter_regions(items, enabled)
+        return filter_for_subscriber(items, enabled, include_sport=sub.include_sport)
 
     # ------------------------------------------------------------ instant
     async def deliver_instant(self, candidate_ids: list[int] | None = None) -> int:
@@ -195,7 +189,9 @@ class Notifier:
             header = formatting.digest_header(len(items), sub.timezone, when)
             delivered = 0
             if sub.digest_format == "list":
-                for text, chunk_items in formatting.format_digest_list(items, sub.timezone, header):
+                for text, chunk_items in formatting.format_digest_list(
+                    items, sub.timezone, header, style=sub.list_style
+                ):
                     if await self._send(sub, text) is None:
                         break
                     for c in chunk_items:
@@ -220,6 +216,49 @@ class Notifier:
             await self.db.commit()
         return delivered
 
+    async def deliver_batch(self, sub: repo.Subscriber, limit: int = 5) -> tuple[int, int]:
+        """Прислать по запросу следующие `limit` ещё не отправленных достижений (/posts, кнопка «Ещё 5»).
+
+        Формат — как у дайджеста подписчика: карточки по одной или одним сообщением. Отправленное
+        отмечается доставленным, поэтому в дайджест оно уже не попадёт. Возвращает (отправлено, осталось).
+        """
+        async with self._send_lock:
+            items = await self._pending_for(sub)
+            batch, rest = items[:limit], len(items) - min(limit, len(items))
+            delivered = 0
+            if sub.digest_format == "list" and batch:
+                header = f"<b>📥 {len(batch)} из {len(items)}</b>"
+                for text, chunk in formatting.format_digest_list(
+                    batch, sub.timezone, header, style=sub.list_style
+                ):
+                    if await self._send(sub, text) is None:
+                        break
+                    for c in chunk:
+                        await repo.record_delivery(
+                            self.db, sub.chat_id, c.owner_id, c.post_id, "manual", None
+                        )
+                    delivered += len(chunk)
+            else:
+                for c in batch:
+                    mid = await self._send(
+                        sub,
+                        formatting.format_card(c, sub.timezone),
+                        reply_markup=card_keyboard(c.candidate_id, c.url),
+                    )
+                    if mid is None:
+                        break
+                    await repo.record_delivery(
+                        self.db, sub.chat_id, c.owner_id, c.post_id, "manual", _int_or_none(mid)
+                    )
+                    delivered += 1
+            await self.db.commit()
+            rest += len(batch) - delivered
+            if delivered or not batch:
+                await self._send(
+                    sub, formatting.batch_footer(delivered, rest), reply_markup=more_keyboard(rest)
+                )
+        return delivered, rest
+
     async def dispatch_due_digests(self) -> int:
         """Вызывается планировщиком раз в минуту: отправить дайджесты, чьё время пришло."""
         due = await repo.list_due_digests(self.db, now_utc())
@@ -235,3 +274,16 @@ class Notifier:
 def _int_or_none(mid: int | str | None) -> int | None:
     """deliveries.message_id хранит id сообщения Telegram; у MAX id строковые (mid) — их не храним."""
     return mid if isinstance(mid, int) else None
+
+
+def filter_for_subscriber(
+    items: list[repo.Candidate], enabled_regions: set[str], *, include_sport: bool
+) -> list[repo.Candidate]:
+    """Территории подписчика (пост без территории показываем всем) и, если он отключил, без спорта."""
+    out: list[repo.Candidate] = []
+    for c in items:
+        if not include_sport and c.kind == "sport":
+            continue
+        if not c.municipality_ids or any(m in enabled_regions for m in c.municipality_ids):
+            out.append(c)
+    return out

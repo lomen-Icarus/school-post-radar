@@ -4,9 +4,10 @@ from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
-from radar.bot import keyboards, texts
-from radar.bot.callbacks import MenuCb, RegionCb
+from radar.bot import keyboards, services, texts
+from radar.bot.callbacks import MenuCb, RegionCb, RegionPostsCb
 from radar.bot.handlers.common import edit_or_send
+from radar.config import Settings
 from radar.db import repo
 from radar.db.connection import Database
 
@@ -53,5 +54,35 @@ def build_router() -> Router:
         await query.answer(
             "Все территории включены" if callback_data.action == "all" else "Все территории выключены"
         )
+
+    @router.message(Command("region", "okrug"))
+    async def cmd_region_posts(
+        message: Message, db: Database, settings: Settings, subscriber: repo.Subscriber
+    ) -> None:
+        """/region — выбрать территорию; /region Канаш — сразу её достижения (по названию)."""
+        parts = (message.text or "").split(maxsplit=1)
+        found = services.find_municipality(parts[1]) if len(parts) > 1 else None
+        if found:
+            screen = await services.region_posts_screen(db, settings, subscriber, found)
+        else:
+            screen = await services.region_pick(db, subscriber)
+        await edit_or_send(message, screen.text, screen.markup)
+
+    @router.callback_query(RegionPostsCb.filter())
+    async def cb_region_posts(
+        query: CallbackQuery,
+        callback_data: RegionPostsCb,
+        db: Database,
+        settings: Settings,
+        subscriber: repo.Subscriber,
+    ) -> None:
+        if callback_data.m:
+            screen = await services.region_posts_screen(
+                db, settings, subscriber, callback_data.m, callback_data.p
+            )
+        else:
+            screen = await services.region_pick(db, subscriber)
+        await edit_or_send(query, screen.text, screen.markup)
+        await query.answer()
 
     return router

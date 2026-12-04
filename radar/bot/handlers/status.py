@@ -41,4 +41,14 @@ def build_router() -> Router:
         """Прислать всё накопленное прямо сейчас (не сдвигает расписание)."""
         await notifier.deliver_digest(subscriber, manual=True)
 
+    @router.message(Command("posts", "next", "more"))
+    async def cmd_posts(message: Message, subscriber: repo.Subscriber, notifier: Notifier) -> None:
+        """Следующие 5 ещё не отправленных достижений; дальше — кнопкой «Ещё 5»."""
+        await notifier.deliver_batch(subscriber, services.PAGE_SIZE)
+
+    @router.callback_query(MenuCb.filter(F.section == "feed"))
+    async def cb_feed(query: CallbackQuery, subscriber: repo.Subscriber, notifier: Notifier) -> None:
+        await query.answer("Отправляю…")
+        await notifier.deliver_batch(subscriber, services.PAGE_SIZE)
+
     return router

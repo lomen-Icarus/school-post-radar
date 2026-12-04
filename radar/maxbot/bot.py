@@ -18,7 +18,7 @@ from typing import Any
 from aiogram.filters.callback_data import CallbackData
 
 from radar.bot import formatting, keyboards, services, texts
-from radar.bot.callbacks import FeedbackCb, FormatCb, MenuCb, ModeCb, NoopCb, RegionCb, SchedCb
+from radar.bot.callbacks import FeedbackCb, FormatCb, MenuCb, ModeCb, NoopCb, RegionCb, RegionPostsCb, SchedCb
 from radar.classify.service import Classifier
 from radar.config import Settings
 from radar.db import repo
@@ -47,6 +47,8 @@ USER_COMMANDS = [
     ("regions", "Территории"),
     ("status", "Что происходит сейчас"),
     ("digest", "Прислать накопленное сейчас"),
+    ("posts", "Следующие 5 достижений"),
+    ("region", "Достижения одного округа или города"),
     ("pause", "Пауза уведомлений"),
     ("resume", "Возобновить уведомления"),
     ("help", "Помощь"),
@@ -57,6 +59,7 @@ _CALLBACKS: dict[str, type[CallbackData]] = {
     "mode": ModeCb,
     "sc": SchedCb,
     "rg": RegionCb,
+    "rp": RegionPostsCb,
     "fmt": FormatCb,
     "fb": FeedbackCb,
     "noop": NoopCb,
@@ -340,6 +343,16 @@ class MaxBot:
             await self._show(ctx, await services.status_screen(self.db, self.settings, self.scanner, ctx.sub))
         elif name == "digest":
             self.spawn(self.notifier.deliver_digest(ctx.sub, manual=True))
+        elif name in ("posts", "next", "more"):
+            self.spawn(self.notifier.deliver_batch(ctx.sub, services.PAGE_SIZE))
+        elif name in ("region", "okrug"):
+            found = services.find_municipality(arg) if arg else None
+            if found:
+                await self._show(
+                    ctx, await services.region_posts_screen(self.db, self.settings, ctx.sub, found)
+                )
+            else:
+                await self._show(ctx, await services.region_pick(self.db, ctx.sub))
         elif name in ("pause", "resume"):
             active = name == "resume"
             await repo.update_subscriber(self.db, ctx.sub.chat_id, is_active=1 if active else 0)
@@ -487,6 +500,12 @@ class MaxBot:
             elif section == "empty":
                 await repo.update_subscriber(db, sub.chat_id, notify_empty=0 if sub.notify_empty else 1)
                 await self._show(ctx, services.format_screen(await services.refreshed(db, sub)), "Сохранено")
+            elif section == "feed":
+                await self._toast(ctx, "Отправляю…")
+                self.spawn(self.notifier.deliver_batch(sub, services.PAGE_SIZE))
+            elif section == "sport":
+                sub, toast = await services.toggle_sport(db, sub)
+                await self._show(ctx, await services.main_screen(db, sub), toast)
             elif section in ("pause", "resume"):
                 active = section == "resume"
                 await repo.update_subscriber(db, sub.chat_id, is_active=1 if active else 0)
@@ -506,9 +525,15 @@ class MaxBot:
         elif isinstance(data, RegionCb):
             await self._region_callback(ctx, data)
         elif isinstance(data, FormatCb):
-            if data.value in ("cards", "list"):
-                await repo.update_subscriber(db, sub.chat_id, digest_format=data.value)
-            await self._show(ctx, services.format_screen(await services.refreshed(db, sub)), "Сохранено")
+            await self._show(
+                ctx, services.format_screen(await services.set_feed_format(db, sub, data.value)), "Сохранено"
+            )
+        elif isinstance(data, RegionPostsCb):
+            if data.m:
+                screen = await services.region_posts_screen(db, self.settings, sub, data.m, data.p)
+            else:
+                screen = await services.region_pick(db, sub)
+            await self._show(ctx, screen)
         elif isinstance(data, FeedbackCb):
             candidate = await repo.get_candidate(db, data.cid)
             if candidate is None:

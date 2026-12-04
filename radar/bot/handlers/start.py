@@ -5,7 +5,7 @@ from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
-from radar.bot import keyboards, texts
+from radar.bot import keyboards, services, texts
 from radar.bot.callbacks import MenuCb
 from radar.bot.handlers.common import edit_or_send, render_main
 from radar.config import Settings
@@ -80,5 +80,11 @@ def build_router() -> Router:
         sub = await repo.get_subscriber(db, subscriber.chat_id) or subscriber
         await render_main(db, query, sub)
         await query.answer("Возобновлено" if active else "Пауза")
+
+    @router.callback_query(MenuCb.filter(F.section == "sport"))
+    async def cb_sport(query: CallbackQuery, db: Database, subscriber: repo.Subscriber) -> None:
+        sub, toast = await services.toggle_sport(db, subscriber)
+        await render_main(db, query, sub)
+        await query.answer(toast)
 
     return router

@@ -6,7 +6,9 @@ from aiogram.filters.callback_data import CallbackData
 
 
 class MenuCb(CallbackData, prefix="m"):
-    section: str  # main | mode | sched | regions | status | help | pause | resume | format | empty
+    section: (
+        str  # main | mode | sched | regions | status | help | pause | resume | format | empty | feed | sport
+    )
 
 
 class ModeCb(CallbackData, prefix="mode"):
@@ -24,7 +26,7 @@ class RegionCb(CallbackData, prefix="rg"):
 
 
 class FormatCb(CallbackData, prefix="fmt"):
-    value: str  # cards | list
+    value: str  # cards | list | links
 
 
 class FeedbackCb(CallbackData, prefix="fb"):
@@ -34,3 +36,10 @@ class FeedbackCb(CallbackData, prefix="fb"):
 
 class NoopCb(CallbackData, prefix="noop"):
     pass
+
+
+class RegionPostsCb(CallbackData, prefix="rp"):
+    """Достижения одной территории: m — municipality_id (пусто — выбор территории), p — страница."""
+
+    m: str = ""
+    p: int = 0

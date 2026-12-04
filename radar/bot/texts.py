@@ -9,7 +9,7 @@ from radar.db.repo import Subscriber
 from radar.utils.timeutil import from_iso, humanize_local
 
 MODE_LABELS = {"digest": "📦 Дайджест по расписанию", "instant": "⚡ Сразу, как найдём"}
-FORMAT_LABELS = {"cards": "📇 Карточки", "list": "📋 Список"}
+FORMAT_LABELS = {"cards": "📇 Карточки", "list": "📋 Список", "links": "🔗 Школа: ссылка"}
 KIND_LABELS = {
     "olympiad": "🧠 Олимпиада",
     "competition": "🎭 Конкурс",
@@ -60,6 +60,8 @@ def help_text(settings: Settings, communities_total: int) -> str:
         "/regions — территории\n"
         "/status — что происходит сейчас\n"
         "/digest — прислать накопленное сейчас\n"
+        "/posts — следующие 5 достижений (дальше — кнопкой «Ещё 5»)\n"
+        "/region — достижения одного округа или города\n"
         "/pause и /resume — пауза и возобновление\n"
         "/tz Europe/Moscow — часовой пояс расписания\n\n"
         "В каждой карточке есть кнопки «Не достижение» и «Поздравили» — так вы отмечаете обработанное, "
@@ -79,7 +81,8 @@ def settings_overview(sub: Subscriber, enabled_regions: int, total_regions: int)
         f"Режим: {mode}\n"
         f"Расписание: {times} · {interval}\n"
         f"Следующий дайджест: {nxt}\n"
-        f"Формат: {FORMAT_LABELS.get(sub.digest_format, sub.digest_format)}\n"
+        f"Формат: {FORMAT_LABELS.get(sub.feed_format, sub.feed_format)}\n"
+        f"Спорт: {'присылать' if sub.include_sport else 'не присылать'}\n"
         f"Территории: {enabled_regions} из {total_regions}\n"
         f"Часовой пояс: {escape(sub.timezone)}\n"
         f"Пустые дайджесты: {'сообщать' if sub.notify_empty else 'не присылать'}"
@@ -127,3 +130,7 @@ def ask_timezone() -> str:
         "Введите часовой пояс в формате IANA, например <code>Europe/Moscow</code> или "
         "<code>Asia/Yekaterinburg</code>.\nОтмена — /cancel"
     )
+
+
+def region_pick_screen() -> str:
+    return "<b>📍 Достижения по территории</b>\n\nВыберите округ или город — покажу найденное там за последние дни."

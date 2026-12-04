@@ -16,6 +16,7 @@ async def test_bootstrap_is_idempotent(settings):
     assert await db.fetchall("SELECT version FROM schema_migrations ORDER BY version") == [
         {"version": 1},
         {"version": 2},
+        {"version": 3},
     ]
     await db.close()
 

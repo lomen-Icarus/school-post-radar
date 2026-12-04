@@ -46,19 +46,35 @@ def format_card(c: Candidate, tz_name: str) -> str:
     return "\n".join(lines)
 
 
+def _list_line(c: Candidate, tz_name: str) -> str:
+    kind_emoji = KIND_LABELS.get(c.kind or "other", "✨")[:1]
+    title = escape(c.headline or "Достижение")
+    school = escape(_school_label(c))
+    when = humanize_local(from_iso(c.published_at), tz_name, with_date=False)
+    return f'{kind_emoji} <a href="{escape(c.url)}">{title}</a> — {school} · {when}'
+
+
+def _link_line(c: Candidate, tz_name: str) -> str:
+    """«Школа: ссылка» — одна строка на пост."""
+    shown = c.url.removeprefix("https://").removeprefix("http://")
+    return f'🏫 {escape(_school_label(c))}: <a href="{escape(c.url)}">{escape(shown)}</a>'
+
+
 def format_digest_list(
-    items: list[Candidate], tz_name: str, header: str
+    items: list[Candidate], tz_name: str, header: str, *, style: str = "titles"
 ) -> list[tuple[str, list[Candidate]]]:
     """Компактный дайджест по территориям, разбитый на сообщения до 4000 символов.
 
+    style: «titles» — заголовок-ссылка, школа и время; «links» — «Школа: ссылка».
     Возвращает пары (текст сообщения, элементы в нём), чтобы доставки учитывались по факту отправки.
     """
+    make_line = _link_line if style == "links" else _list_line
     groups: dict[str, list[Candidate]] = {}
     for c in items:
         groups.setdefault(_municipality_label(c), []).append(c)
 
     messages: list[tuple[str, list[Candidate]]] = []
-    lines: list[str] = [header]
+    lines: list[str] = [header] if header else []
     current_items: list[Candidate] = []
     current_label: str | None = None
 
@@ -71,11 +87,7 @@ def format_digest_list(
     for label in sorted(groups):
         group_header = f"<b>📍 {escape(label)}</b>"
         for c in groups[label]:
-            kind_emoji = KIND_LABELS.get(c.kind or "other", "✨")[:1]
-            title = escape(c.headline or "Достижение")
-            school = escape(_school_label(c))
-            when = humanize_local(from_iso(c.published_at), tz_name, with_date=False)
-            line = f'{kind_emoji} <a href="{escape(c.url)}">{title}</a> — {school} · {when}'
+            line = make_line(c, tz_name)
             if current_label == label:
                 prefix: list[str] = []
             else:
@@ -101,3 +113,23 @@ def digest_header(count: int, tz_name: str, when: str | None = None) -> str:
         else "достижений"
     )
     return f"<b>🏆 Дайджест: {count} {word}</b>" + (f" · {escape(when)}" if when else "")
+
+
+def batch_footer(sent: int, rest: int) -> str:
+    if not sent and not rest:
+        return "🏆 Новых достижений пока нет — всё найденное уже у вас."
+    if rest:
+        return f"Ещё не показано: <b>{rest}</b>."
+    return "Это всё найденное на сейчас."
+
+
+def region_page(items: list[Candidate], tz_name: str, header: str) -> str:
+    """Страница достижений одной территории: «Школа: ссылка» и под ней суть поста."""
+    lines = [header]
+    for c in items:
+        kind = KIND_LABELS.get(c.kind or "other", KIND_LABELS["other"])
+        when = humanize_local(from_iso(c.published_at), tz_name)
+        lines.append("")
+        lines.append(_link_line(c, tz_name))
+        lines.append(f"{kind} · {escape(c.headline or 'Достижение')} · {when}")
+    return "\n".join(lines)[:TG_LIMIT]

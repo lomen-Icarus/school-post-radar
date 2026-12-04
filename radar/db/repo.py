@@ -57,6 +57,15 @@ class Subscriber:
     platform: str = "telegram"
     platform_chat_id: int = 0
     platform_chat_type: str | None = None
+    include_sport: bool = True
+    list_style: str = "titles"
+
+    @property
+    def feed_format(self) -> str:
+        """Как присылать найденное: cards | list | links (links — компактный список «Школа: ссылка»)."""
+        if self.digest_format == "list" and self.list_style == "links":
+            return "links"
+        return self.digest_format
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> Subscriber:
@@ -82,6 +91,8 @@ class Subscriber:
                 row["platform_chat_id"] if row.get("platform_chat_id") is not None else row["chat_id"]
             ),
             platform_chat_type=row.get("platform_chat_type"),
+            include_sport=bool(row.get("include_sport", 1)),
+            list_style=row.get("list_style") or "titles",
         )
 
 
@@ -839,6 +850,30 @@ async def list_pending_for_chat(
         LIMIT ?
         """,
         (to_iso(since), min_confidence, chat_id, limit),
+    )
+    return [Candidate.from_row(r) for r in rows]
+
+
+async def list_recent_for_municipality(
+    db: Database,
+    municipality_id: str,
+    since: datetime,
+    min_confidence: float,
+    limit: int = 500,
+) -> list[Candidate]:
+    """Найденные (created_at) после `since` достижения территории, свежие первыми; отклонённые не показываем."""
+    rows = await db.fetchall(
+        _CANDIDATE_SELECT
+        + """
+        WHERE a.review_status <> 'rejected'
+          AND a.created_at >= ?
+          AND COALESCE(a.confidence, 0) >= ?
+          AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.municipality_ids) THEN a.municipality_ids
+                                                     ELSE '[]' END) j WHERE j.value = ?)
+        ORDER BY a.published_at DESC
+        LIMIT ?
+        """,
+        (to_iso(since), min_confidence, municipality_id, limit),
     )
     return [Candidate.from_row(r) for r in rows]
 
