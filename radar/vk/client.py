@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -44,6 +45,10 @@ class VkApiError(Exception):
     @property
     def is_transient(self) -> bool:
         return self.code in TRANSIENT_ERRORS
+
+
+# on_request(метод, число вызовов методов, код ошибки или None) — после каждого ответа VK.
+RequestHook = Callable[[str, int, int | None], Awaitable[None]]
 
 
 class RateLimiter:
@@ -102,14 +107,19 @@ class VkClient:
         self._api_base = api_base if api_base.endswith("/") else api_base + "/"
         # None — ещё не проверяли; False — execute недоступен этому токену (сервисный ключ) или отключён.
         self.execute_supported: bool | None = None if use_execute else False
+        self.on_request: RequestHook | None = None  # учёт расхода лимита VK (см. radar.vk.usage)
 
     async def close(self) -> None:
         if self._owns_http:
             await self._http.aclose()
 
     # ------------------------------------------------------------------ core
-    async def call(self, method: str, **params: Any) -> Any:
-        """Вызов метода API с ограничением частоты и повторами при временных ошибках."""
+    async def call(self, method: str, *, _methods: int = 1, **params: Any) -> Any:
+        """Вызов метода API с ограничением частоты и повторами при временных ошибках.
+
+        _methods — сколько методов выполняет запрос (для execute — число вложенных вызовов), для учёта.
+        """
+        methods = max(1, _methods)
         payload = {k: v for k, v in params.items() if v is not None}
         payload["v"] = self._version
         headers = {"Authorization": f"Bearer {self._token}"}  # рекомендованный способ передачи ключа (2026)
@@ -132,20 +142,31 @@ class VkClient:
                 err = data["error"]
                 code = int(err.get("error_code", -1))
                 msg = str(err.get("error_msg", ""))
+                await self._count(method, methods, code)
                 if code in TRANSIENT_ERRORS and attempt <= self._max_retries:
                     delay = min(1.5 * attempt, 10.0) if code == 6 else min(5.0 * attempt, 60.0)
                     log.warning("VK %s: ошибка %s (%s), повтор через %.1fс", method, code, msg, delay)
                     await asyncio.sleep(delay)
                     continue
                 raise VkApiError(code, msg, method)
+            await self._count(method, methods, None)
             # execute возвращает response + execute_errors на одном уровне
             if "execute_errors" in data:
                 return data
             return data.get("response")
 
+    async def _count(self, method: str, methods: int, error: int | None) -> None:
+        """Сообщить об ответе VK API (сетевые сбои не считаем). Сбой учёта не должен ломать опрос."""
+        if self.on_request is None:
+            return
+        try:
+            await self.on_request(method, methods, error)
+        except Exception:
+            log.exception("Не удалось учесть запрос к VK")
+
     # --------------------------------------------------------------- execute
-    async def execute(self, code: str) -> tuple[list[Any], list[dict[str, Any]]]:
-        data = await self.call("execute", code=code)
+    async def execute(self, code: str, methods: int | None = None) -> tuple[list[Any], list[dict[str, Any]]]:
+        data = await self.call("execute", code=code, _methods=methods or code.count("API."))
         if isinstance(data, dict) and "execute_errors" in data:
             return list(data.get("response") or []), list(data.get("execute_errors") or [])
         return list(data or []), []
@@ -207,7 +228,7 @@ class VkClient:
             "}"
             "return out;"
         )
-        response, errors = await self.execute(code)
+        response, errors = await self.execute(code, methods=len(owner_ids))
         results: dict[int, WallResult] = {}
         error_iter = iter(errors)
         for idx, oid in enumerate(owner_ids):

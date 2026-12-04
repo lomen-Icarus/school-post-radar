@@ -26,6 +26,7 @@ from radar.pipeline.notifier import filter_for_subscriber, pending_for, window_h
 from radar.pipeline.scanner import Scanner
 from radar.registry.municipalities import BY_ID
 from radar.utils.timeutil import from_iso, humanize_local, now_utc, to_iso, tz
+from radar.vk import usage as vk_usage
 from radar.vk.client import VkClient
 from radar.vk.models import parse_post
 
@@ -88,8 +89,11 @@ async def main_screen(
     regions = await repo.list_regions(db, sub.profile_id)
     enabled = sum(1 for r in regions if r.enabled)
     body = texts.settings_overview(sub, enabled, len(regions))
+    pending = None
+    if settings is not None:
+        pending = len(await pending_for(db, settings, sub))
+        body += "\n\n" + vk_usage.usage_line(await vk_usage.current(db, settings))
     text = f"{intro}\n\n{body}" if intro else body
-    pending = len(await pending_for(db, settings, sub)) if settings is not None else None
     return Screen(text, keyboards.main_menu(sub, enabled, len(regions), pending))
 
 
@@ -204,6 +208,7 @@ async def build_status(db: Database, settings: Settings, scanner: Scanner, sub: 
         lines.append(f"Ваш следующий дайджест: {humanize_local(from_iso(sub.next_digest_at), sub.timezone)}")
     else:
         lines.append("Режим: ⚡ сразу")
+    lines.append(vk_usage.usage_line(await vk_usage.current(db, settings)))
     llm = "Claude" if scanner.classifier.llm_enabled else "только ключевые слова"
     lines.append(f"Классификатор: {escape(llm)}")
     if scanner.classifier.auth_error:

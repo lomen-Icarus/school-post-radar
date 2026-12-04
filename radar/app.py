@@ -23,6 +23,7 @@ from radar.maxbot.runner import MaxRunner
 from radar.pipeline.notifier import Notifier
 from radar.pipeline.scanner import Scanner
 from radar.pipeline.scheduler import build_scheduler
+from radar.vk import usage as vk_usage
 from radar.vk.client import VkClient
 
 log = logging.getLogger(__name__)
@@ -113,6 +114,8 @@ async def run(settings: Settings) -> None:
         raise StartupError("Не задан ни BOT_TOKEN (Telegram), ни MAX_BOT_TOKEN (MAX) — боту некуда писать.")
     db = await initialize_database(settings.db_path, settings.registry_seed_path)
     vk = build_vk_client(settings)
+    if vk is not None:
+        vk.on_request = vk_usage.recorder(db, settings)
     classifier = build_classifier(settings)
     max_client = build_max(settings)
     bot = None
