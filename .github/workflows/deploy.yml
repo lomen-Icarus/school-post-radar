@@ -9,7 +9,9 @@
 #   deploy    — перезапуск с git pull (как при push);
 #   inspect   — только посмотреть сервер: состояние, переменные Startup, файлы;
 #   bootstrap — прописать переменные Startup и залить код в пустой контейнер (git clone);
-#   servers   — список серверов, доступных ключу, с отметкой подходящих (узнать PTERODACTYL_SERVER_ID).
+#   servers   — список серверов, доступных ключу, с отметкой подходящих (узнать PTERODACTYL_SERVER_ID);
+#   logs      — последние строки консоли сервера (секреты в строках закрываются звёздочками).
+# Режимы inspect / servers / logs ничего не меняют, поэтому их можно запускать с любой ветки.
 #
 # Настройка репозитория (Settings -> Secrets and variables -> Actions):
 #   secret   PTERODACTYL_API_KEY    — Client API key панели (ptlc_...), Account -> API Credentials
@@ -27,9 +29,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "deploy | inspect | bootstrap | servers"
+        description: "deploy | inspect | bootstrap | servers | logs"
         type: choice
-        options: [deploy, inspect, bootstrap, servers]
+        options: [deploy, inspect, bootstrap, servers, logs]
         default: deploy
 
 permissions:
@@ -55,8 +57,10 @@ jobs:
   deploy:
     needs: test
     if: >-
-      github.event_name != 'pull_request' &&
-      github.ref_name == (vars.DEPLOY_BRANCH || 'main')
+      github.event_name != 'pull_request' && (
+        github.ref_name == (vars.DEPLOY_BRANCH || 'main') ||
+        (github.event_name == 'workflow_dispatch' && contains(fromJSON('["inspect","servers","logs"]'), inputs.mode))
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Деплои не идут параллельно; новый push дожидается окончания предыдущего, а не обрывает его.
@@ -73,5 +77,12 @@ jobs:
       MODE: ${{ inputs.mode || 'deploy' }}
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        if: env.MODE == 'logs'
+        with:
+          python-version: "3.12"
+      - name: websockets (только для режима logs)
+        if: env.MODE == 'logs'
+        run: python3 -m pip install 'websockets>=14,<17'
       - name: Pterodactyl (${{ env.MODE }})
         run: python3 deploy/ptero.py "$MODE"

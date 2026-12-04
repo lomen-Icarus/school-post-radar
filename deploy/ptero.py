@@ -6,7 +6,8 @@
   bootstrap  — прописать переменные Startup для автодеплоя из git и залить код, если его ещё нет
                (git clone выполняется в самом контейнере через временный файл запуска);
   deploy     — перезапустить сервер (при старте яйцо делает git pull + pip install) и дождаться запуска;
-  servers    — перечислить серверы, доступные ключу, и отметить подходящие для бота (ничего не меняет).
+  servers    — перечислить серверы, доступные ключу, и отметить подходящие для бота (ничего не меняет);
+  logs       — показать последние строки консоли сервера (ничего не меняет; нужен пакет websockets).
 
 Окружение: SERVER_URL (ссылка на сервер в панели, например https://panel.example/server/1a2b3c4d)
 или пара PANEL_URL + SERVER_ID; API_KEY. Только стандартная библиотека.
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -425,6 +427,64 @@ def parse_server_url(link: str) -> tuple[str, str]:
     return panel, parts[idx + 1]
 
 
+# Строки консоли попадают в публичный лог Actions: всё, похожее на секрет, закрываем.
+SECRET_PATTERNS = [
+    re.compile(r"\b\d{5,}:[A-Za-z0-9_-]{30,}\b"),  # токен Telegram
+    re.compile(r"\bvk1\.a\.[A-Za-z0-9_.-]+"),  # ключ VK
+    re.compile(r"\bsk-ant-[A-Za-z0-9_-]+"),  # ключ Anthropic
+    re.compile(r"\bptl[ac]_[A-Za-z0-9]+"),  # ключи Pterodactyl
+    re.compile(r"(?i)(token|secret|key|password)\s*=\s*\S+"),
+]
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def redact(line: str) -> str:
+    line = ANSI_RE.sub("", line)
+    for pattern in SECRET_PATTERNS:
+        line = pattern.sub("***", line)
+    return line
+
+
+def console_logs(p: Panel, url: str, quiet_seconds: float = 4.0, limit: int = 150) -> int:
+    """Последние строки консоли через websocket панели (то же, что видно во вкладке Console)."""
+    import asyncio
+
+    try:
+        import websockets
+    except ImportError:
+        print("::error::Для режима logs нужен пакет websockets (pip install websockets)")
+        return 1
+    creds = p.request("GET", "/websocket")["data"]
+    lines: list[str] = []
+
+    async def collect() -> None:
+        async with websockets.connect(
+            creds["socket"], additional_headers={"Origin": url.rstrip("/")}, max_size=None
+        ) as ws:
+            await ws.send(json.dumps({"event": "auth", "args": [creds["token"]]}))
+            while True:
+                try:
+                    raw = await asyncio.wait_for(ws.recv(), timeout=quiet_seconds)
+                except TimeoutError:
+                    return
+                msg = json.loads(raw)
+                event, args = msg.get("event"), msg.get("args") or []
+                if event == "auth success":
+                    await ws.send(json.dumps({"event": "send logs", "args": [None]}))
+                elif event == "console output" and args:
+                    lines.append(str(args[0]))
+                elif event == "status" and args:
+                    print(f"Состояние: {args[0]}")
+                elif event in ("jwt error", "token expired"):
+                    raise RuntimeError(f"websocket: {event} {args}")
+
+    asyncio.run(collect())
+    print(f"Последние строки консоли ({min(len(lines), limit)} из {len(lines)}):")
+    for line in lines[-limit:]:
+        print("  " + redact(line))
+    return 0
+
+
 def main() -> int:
     mode = (sys.argv[1] if len(sys.argv) > 1 else "deploy").strip()
     url = os.environ.get("PANEL_URL") or "https://panel.frienworld.space"
@@ -443,6 +503,8 @@ def main() -> int:
         return 1
     p = Panel(url, server, key)
     try:
+        if mode == "logs":
+            return console_logs(p, url)
         if mode == "servers":
             list_servers(p)
             return 0

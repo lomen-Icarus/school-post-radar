@@ -11,12 +11,14 @@ from aiogram.client.session.base import BaseSession
 from aiogram.enums import ParseMode
 from aiogram.methods import (
     AnswerCallbackQuery,
+    DeleteWebhook,
     EditMessageText,
     GetMe,
+    GetWebhookInfo,
     SendMessage,
     TelegramMethod,
 )
-from aiogram.types import CallbackQuery, Chat, Message, Update, User
+from aiogram.types import CallbackQuery, Chat, Message, Update, User, WebhookInfo
 
 from radar.bot.app import create_dispatcher
 from radar.classify.service import Classifier
@@ -43,6 +45,7 @@ class RecordingSession(BaseSession):
     def __init__(self) -> None:
         super().__init__()
         self.requests: list[TelegramMethod[Any]] = []
+        self.webhook_url = ""
 
     async def close(self) -> None:
         pass
@@ -61,6 +64,8 @@ class RecordingSession(BaseSession):
                 chat=Chat(id=method.chat_id, type="private"),
                 text=method.text,
             )
+        if isinstance(method, GetWebhookInfo):
+            return WebhookInfo(url=self.webhook_url, has_custom_certificate=False, pending_update_count=0)
         if isinstance(method, GetMe):
             return _bot_info(id=1, is_bot=True, first_name="Radar", username="radar_bot")
         return True
@@ -169,3 +174,16 @@ async def test_access_whitelist_blocks_strangers(db, tmp_path):
     assert await repo.get_subscriber(db, 2) is None
     await dp.feed_update(bot, _update(2, Chat(id=-5, type="group", title="g"), stranger, "просто текст"))
     assert len(session.sent_texts()) == 1  # в группе молчим
+
+
+async def test_startup_drops_stale_webhook(db, tmp_path):
+    from radar.bot.app import setup_bot_commands
+
+    settings = Settings(bot_token="1:test", DB_PATH=str(tmp_path / "x.sqlite"))
+    _dp, bot, session = await _make(db, settings)
+    await setup_bot_commands(bot, settings)
+    assert not any(isinstance(m, DeleteWebhook) for m in session.requests)  # webhook не было — не трогаем
+    session.webhook_url = "https://old-service.example/hook"
+    await setup_bot_commands(bot, settings)
+    deletes = [m for m in session.requests if isinstance(m, DeleteWebhook)]
+    assert len(deletes) == 1 and not deletes[0].drop_pending_updates

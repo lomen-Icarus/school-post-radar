@@ -65,7 +65,17 @@ def create_dispatcher(settings: Settings, db: Database, **deps: object) -> Dispa
     return dp
 
 
+async def drop_stale_webhook(bot: Bot) -> None:
+    """Бот получает обновления опросом; оставшийся webhook (например, от прежнего сервиса на этом же токене)
+    заставил бы Telegram отвечать на getUpdates ошибкой Conflict, и бот молча не видел бы сообщений."""
+    info = await bot.get_webhook_info()
+    if info.url:
+        log.warning("У бота был webhook на %s — снимаю его, иначе опрос Telegram не работает", info.url)
+        await bot.delete_webhook(drop_pending_updates=False)
+
+
 async def setup_bot_commands(bot: Bot, settings: Settings) -> None:
+    await drop_stale_webhook(bot)
     await bot.set_my_commands(USER_COMMANDS)
     for admin_id in settings.admin_ids:
         try:
