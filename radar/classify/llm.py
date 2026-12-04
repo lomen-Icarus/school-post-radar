@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from typing import Any
 
 import anthropic
@@ -19,7 +18,7 @@ KINDS = ("olympiad", "competition", "sport", "award", "admission", "trip", "othe
 HEADLINE_MAX = 120
 SUMMARY_MAX = 600
 REASON_MAX = 400
-MAX_TOKENS = 4096  # на Opus/Sonnet 5 лимит включает и размышления модели, поэтому запас нужен
+MAX_TOKENS = 8192  # на моделях 5-го поколения лимит включает и размышления модели, поэтому запас нужен
 
 
 class Verdict(BaseModel):
@@ -134,17 +133,13 @@ SYSTEM_PROMPT = """Ты помогаешь факультету вуза нах�
 
 
 def _supports_effort(model: str) -> bool:
-    """`output_config.effort`: есть у Opus 4.5+, Sonnet 4.6+/5.x и Haiku 5.5+; Haiku 4.5 и старше его отвергают."""
+    """`output_config.effort` поддерживают Opus 4.5+, Sonnet 4.6+ и Haiku 5.5; Haiku 4.5 и старые модели его отвергают."""
     name = model.lower()
-    if "claude-3" in name or "sonnet-4-5" in name:
-        return False
-    if "haiku" in name:
-        return not re.search(r"haiku-[1-4]\b|haiku-4-", name)
-    return True
+    return not ("claude-3" in name or "haiku-4" in name or "sonnet-4-5" in name)
 
 
 def _supports_fallbacks(model: str) -> bool:
-    """Серверный fallback при отказе (refusal) есть у Opus 5+, Sonnet 5.5, Fable; у Haiku 5.5 его нет."""
+    """Серверных fallbacks при отказе у Haiku нет — параметр не отправляем, чтобы не ловить лишний 400."""
     return "haiku" not in model.lower()
 
 
