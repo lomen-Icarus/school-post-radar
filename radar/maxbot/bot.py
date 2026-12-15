@@ -54,6 +54,7 @@ UPDATE_TYPES = [
 ]
 USER_COMMANDS = [
     ("start", "Главное меню"),
+    ("radar", "Радар школ"),
     ("settings", "Настройки уведомлений"),
     ("regions", "Территории"),
     ("status", "Что происходит сейчас"),
@@ -265,7 +266,7 @@ class MaxBot:
         elif state == "timezone":
             await self._on_timezone_input(ctx, text)
         else:
-            await self._show(ctx, await self._main_screen(self.db, sub, "Я отвечаю на команды и кнопки:"))
+            await self._show(ctx, services.home_screen("Я отвечаю на команды и кнопки:"))
 
     async def _on_callback(self, update: dict[str, Any]) -> None:
         callback = update.get("callback") or {}
@@ -351,7 +352,10 @@ class MaxBot:
             return
         if name == "start":
             await self._cmd_start(ctx)
-        elif name in ("settings", "menu"):
+        elif name == "menu":
+            self.states.pop(ctx.sub.chat_id, None)
+            await self._show(ctx, services.home_screen())
+        elif name in ("radar", "settings"):
             self.states.pop(ctx.sub.chat_id, None)
             await self._show(ctx, await self._main_screen(self.db, ctx.sub))
         elif name == "help":
@@ -390,12 +394,12 @@ class MaxBot:
             self.states.pop(ctx.sub.chat_id, None)
             await self._show(ctx, await self._main_screen(self.db, ctx.sub, "Отменено."))
         elif not ctx.is_group:
-            await self._show(ctx, await self._main_screen(self.db, ctx.sub, "Такой команды нет. Меню:"))
+            await self._show(ctx, services.home_screen("Такой команды нет. Меню:"))
 
     async def _cmd_start(self, ctx: Ctx) -> None:
         self.states.pop(ctx.sub.chat_id, None)
         intro = texts.welcome(ctx.first_name if not ctx.is_group else None, ctx.created, ctx.sub)
-        await self._show(ctx, await self._main_screen(self.db, ctx.sub, intro))
+        await self._show(ctx, services.home_screen(intro))
 
     async def _admin_command(self, ctx: Ctx, name: str, arg: str) -> None:
         if name == "stats":
@@ -503,7 +507,12 @@ class MaxBot:
         db, sub = self.db, ctx.sub
         if isinstance(data, MenuCb):
             section = data.section
-            if section == "main":
+            if section == "home":
+                self.states.pop(sub.chat_id, None)
+                await self._show(ctx, services.home_screen())
+            elif section in texts.SOON_TOOLS:
+                await self._toast(ctx, texts.soon_toast(section))
+            elif section == "main":
                 self.states.pop(sub.chat_id, None)
                 await self._show(ctx, await self._main_screen(db, sub))
             elif section == "mode":

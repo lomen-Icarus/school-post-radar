@@ -5,7 +5,7 @@ from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
-from radar.bot import keyboards, texts
+from radar.bot import keyboards, services, texts
 from radar.bot.callbacks import MenuCb
 from radar.bot.handlers.common import edit_or_send, render_main
 from radar.config import Settings
@@ -28,15 +28,27 @@ def build_router() -> Router:
     ) -> None:
         await state.clear()
         first_name = message.from_user.first_name if message.from_user else None
-        await render_main(
-            db,
-            message,
-            subscriber,
-            intro=texts.welcome(first_name, subscriber_created, subscriber),
-            settings=settings,
-        )
+        screen = services.home_screen(texts.welcome(first_name, subscriber_created, subscriber))
+        await edit_or_send(message, screen.text, screen.markup)
 
-    @router.message(Command("settings", "menu"))
+    @router.message(Command("menu"))
+    async def cmd_menu(message: Message, state: FSMContext) -> None:
+        await state.clear()
+        screen = services.home_screen()
+        await edit_or_send(message, screen.text, screen.markup)
+
+    @router.callback_query(MenuCb.filter(F.section == "home"))
+    async def cb_home(query: CallbackQuery, state: FSMContext) -> None:
+        await state.clear()
+        screen = services.home_screen()
+        await edit_or_send(query, screen.text, screen.markup)
+        await query.answer()
+
+    @router.callback_query(MenuCb.filter(F.section.in_(texts.SOON_TOOLS)))
+    async def cb_soon(query: CallbackQuery, callback_data: MenuCb) -> None:
+        await query.answer(texts.soon_toast(callback_data.section), show_alert=True)
+
+    @router.message(Command("radar", "settings"))
     async def cmd_settings(
         message: Message, db: Database, subscriber: repo.Subscriber, state: FSMContext, settings: Settings
     ) -> None:

@@ -16,15 +16,26 @@ from radar.bot.callbacks import (
     RegionPostsCb,
     SchedCb,
 )
-from radar.bot.texts import FORMAT_LABELS, KIND_LABELS
+from radar.bot.texts import FORMAT_LABELS, KIND_LABELS, RADAR_LABEL, SOON_TOOLS, soon_button
 from radar.db.repo import RegionState, Subscriber
 from radar.registry.municipalities import BY_ID
+
+
+def home_menu() -> InlineKeyboardMarkup:
+    """Главное меню бота: сверху «Радар школ», под ним разделы в разработке по два в ряд."""
+    kb = InlineKeyboardBuilder()
+    kb.button(text=RADAR_LABEL, callback_data=MenuCb(section="main"), style="primary")
+    for section in SOON_TOOLS:
+        kb.button(text=soon_button(section), callback_data=MenuCb(section=section))
+    kb.adjust(1, 2)
+    return kb.as_markup()
 
 
 def main_menu(
     sub: Subscriber, enabled_regions: int, total_regions: int, pending: int | None = None
 ) -> InlineKeyboardMarkup:
-    """Сверху — настройки по две в ряд, снизу — два действия: накопленное и уже отправленное."""
+    """Меню «Радар школ» (section «main»): сверху — настройки по две в ряд, ниже — накопленное и уже
+    отправленное, в самом низу — возврат в главное меню бота."""
     kb = InlineKeyboardBuilder()
     mode_label = "⚡ Режим: сразу" if sub.mode == "instant" else "📦 Режим: дайджест"
     kb.button(text=mode_label, callback_data=MenuCb(section="mode"))
@@ -44,7 +55,8 @@ def main_menu(
         text=f"📤 Прислать накопленное{count}", callback_data=MenuCb(section="pending"), style="primary"
     )
     kb.button(text="🗂 Уже отправленное", callback_data=MenuCb(section="history"))
-    kb.adjust(2, 2, 2, 2, 1, 1)
+    kb.button(text="🏠 Главное меню", callback_data=MenuCb(section="home"))
+    kb.adjust(2, 2, 2, 2, 1, 1, 1)
     return kb.as_markup()
 
 
