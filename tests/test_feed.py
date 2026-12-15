@@ -151,7 +151,7 @@ async def test_telegram_buttons_and_commands(db, tmp_path):
     await _cand(db, 1, mids=[KANASH])
     dp, bot, session = await _make(db, settings)
     user, chat = User(id=5, is_bot=False, first_name="Оля"), Chat(id=5, type="private")
-    await dp.feed_update(bot, _update(1, chat, user, "/start"))
+    await dp.feed_update(bot, _update(1, chat, user, "/radar"))
     assert "Типы постов: все" in session.sent_texts()[-1]
     await dp.feed_update(bot, _callback(2, chat, user, KindCb(value="sport").pack()))
     assert not (await repo.get_subscriber(db, 5)).include_sport

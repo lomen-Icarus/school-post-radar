@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 
 USER_COMMANDS = [
     BotCommand(command="start", description="Главное меню"),
+    BotCommand(command="radar", description="Радар школ"),
     BotCommand(command="settings", description="Настройки уведомлений"),
     BotCommand(command="regions", description="Территории"),
     BotCommand(command="status", description="Что происходит сейчас"),

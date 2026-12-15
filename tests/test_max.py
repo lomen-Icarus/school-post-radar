@@ -203,9 +203,9 @@ async def test_start_creates_dialog_subscriber_and_sends_menu(db, settings, fake
     assert sub is not None and sub.platform_chat_type == "dialog" and sub.next_digest_at is not None
     msg = fake.sent()[0]
     assert msg["params"]["user_id"] == "42"
-    assert "Радар школьных достижений" in msg["json"]["text"] and "Оля" in msg["json"]["text"]
+    assert "медиа-бот команды" in msg["json"]["text"] and "Оля" in msg["json"]["text"]
     payloads = [b["payload"] for row in msg["json"]["attachments"][0]["payload"]["buttons"] for b in row]
-    assert "m:regions" in payloads and "m:sched" in payloads
+    assert payloads[0] == "m:main" and "m:t_circle" in payloads
 
 
 async def test_callbacks_edit_menu_and_change_settings(db, settings, fake, client):

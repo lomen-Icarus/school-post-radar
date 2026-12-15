@@ -117,7 +117,7 @@ async def test_private_start_creates_subscriber_and_menu(db, tmp_path):
     sub = await repo.get_subscriber(db, 5)
     assert sub is not None and sub.username == "olya" and sub.next_digest_at is not None
     texts = session.sent_texts()
-    assert texts and "Радар школьных достижений" in texts[0] and "13:00, 21:00" in texts[0]
+    assert texts and "медиа-бот команды" in texts[0] and "13:00, 21:00" in texts[0]
 
 
 async def test_group_chat_becomes_subscriber(db, tmp_path):

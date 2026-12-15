@@ -21,6 +21,41 @@ KIND_LABELS = {
 }
 
 
+# Разделы главного меню, которые пока в разработке: section кнопки → (подпись, дата запуска или "").
+# Кнопки уже видны, но при нажатии бот только сообщает, когда раздел появится.
+SOON_TOOLS: dict[str, tuple[str, str]] = {
+    "t_circle": ("⭕ Кружочек", ""),
+    "t_wmark": ("💧 Вотермарка", ""),
+    "t_edit": ("🎬 Монтаж", "12.01.27"),
+    "t_wish": ("✨ Виш AI", "01.03.27"),
+    "t_photo": ("🖼 Обр. фото", "01.01.28"),
+    "t_draw": ("🎨 Рисовать", "01.01.27"),
+}
+RADAR_LABEL = "🛰 Радар школ"
+
+
+def soon_button(section: str) -> str:
+    label, since = SOON_TOOLS[section]
+    return f"{label} · с {since}" if since else label
+
+
+def soon_toast(section: str) -> str:
+    label, since = SOON_TOOLS[section]
+    day, month, year = since.split(".") if since else ("", "", "")
+    when = f"появится с {day}.{month}.20{year}" if since else "в разработке"
+    return f"{label} — {when}. Пока раздел пустой."
+
+
+def home_text(intro: str | None = None) -> str:
+    body = (
+        "<b>🏠 Главное меню</b>\n\n"
+        f"{RADAR_LABEL} — достижения учеников из ВК-сообществ школ: настройки, накопленное и уже "
+        "отправленное.\n\n"
+        "Остальные разделы пока в разработке, рядом с ними указана дата запуска."
+    )
+    return f"{intro}\n\n{body}" if intro else body
+
+
 def _tz_label(tz_name: str) -> str:
     return "МСК" if tz_name == "Europe/Moscow" else tz_name
 
@@ -28,8 +63,9 @@ def _tz_label(tz_name: str) -> str:
 def welcome(first_name: str | None, created: bool, sub: Subscriber) -> str:
     name = escape(first_name or "коллега")
     intro = (
-        f"Привет, {name}! Я <b>Радар школьных достижений</b>.\n\n"
-        "Дважды в день просматриваю ленты ВК всех школ Чувашии и отбираю посты, где ученики "
+        f"Привет, {name}! Я <b>медиа-бот команды</b>.\n\n"
+        f"Главный раздел — <b>{RADAR_LABEL}</b>. Дважды в день он просматривает ленты ВК всех школ "
+        "Чувашии и отбирает посты, где ученики "
         "победили, стали призёрами, поступили, съездили на олимпиаду или вуз — чтобы факультет "
         "успел поздравить их под постом.\n\n"
     )
@@ -39,7 +75,7 @@ def welcome(first_name: str | None, created: bool, sub: Subscriber) -> str:
             f"По умолчанию: дайджест в <b>{times}</b> ({escape(_tz_label(sub.timezone))}), "
             "все 23 территории включены.\n\n"
         )
-    return intro + "Ниже — настройки. Всё меняется кнопками, ничего вводить не нужно."
+    return intro + "Всё делается кнопками, ничего вводить не нужно."
 
 
 def help_text(settings: Settings, communities_total: int) -> str:
@@ -55,8 +91,8 @@ def help_text(settings: Settings, communities_total: int) -> str:
         "(ключевые слова + модель Claude).\n"
         "• Найденное приходит пачкой в выбранное время или сразу — как настроите.\n\n"
         "<b>Команды</b>\n"
-        "/start — главное меню\n"
-        "/settings — настройки\n"
+        "/start или /menu — главное меню\n"
+        "/radar или /settings — Радар школ: настройки и кнопки\n"
         "/regions — территории\n"
         "/status — что происходит сейчас\n"
         "/digest — прислать накопленное сейчас\n"
@@ -90,7 +126,7 @@ def settings_overview(sub: Subscriber, enabled_regions: int, total_regions: int)
     nxt = humanize_local(from_iso(sub.next_digest_at), sub.timezone) if sub.mode == "digest" else "—"
     state = "▶️ активен" if sub.is_active else "⏸ на паузе"
     return (
-        "<b>⚙️ Настройки</b>\n\n"
+        f"<b>{RADAR_LABEL} · ⚙️ Настройки</b>\n\n"
         f"Состояние: {state}\n"
         f"Режим: {mode}\n"
         f"Расписание: {times} · {interval}\n"
