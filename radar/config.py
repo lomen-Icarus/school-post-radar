@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     # execute (пакет до 25 вызовов) доступен только пользовательскому/групповому токену, но не сервисному ключу.
     vk_use_execute: bool = False
     vk_execute_batch: int = Field(default=10, ge=1, le=25)
+    # Лимит VK на число вызовов API для аккаунта в Кабинете для бизнеса VK ID (с 07.09.2026):
+    # 10 000 в месяц без верификации бизнес-профиля, 100 000 000 после неё. Счётчик в меню — от этих значений.
+    vk_api_limit: int = Field(default=10_000, ge=1)
+    vk_api_limit_period: Literal["month", "day"] = "month"
 
     # Claude
     anthropic_api_key: str = ""

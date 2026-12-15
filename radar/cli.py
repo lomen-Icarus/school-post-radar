@@ -36,6 +36,7 @@ async def _resolve(settings: Settings) -> None:
     from radar.db.bootstrap import initialize_database
     from radar.pipeline.scanner import Scanner
     from radar.vk.client import VkClient
+    from radar.vk.usage import recorder
 
     setup_logging(settings.log_level)
     db = await initialize_database(settings.db_path, settings.registry_seed_path)
@@ -46,6 +47,7 @@ async def _resolve(settings: Settings) -> None:
         api_base=settings.vk_api_base,
         use_execute=settings.vk_use_execute,
     )
+    vk.on_request = recorder(db, settings)
     scanner = Scanner(db, vk, build_classifier(settings), settings)
     n = await scanner.resolve_pending(limit=500)
     print(f"Разрешено: {n}")
@@ -58,6 +60,7 @@ async def _scan(settings: Settings) -> None:
     from radar.db.bootstrap import initialize_database
     from radar.pipeline.scanner import Scanner, TickStats
     from radar.vk.client import VkClient
+    from radar.vk.usage import recorder
 
     setup_logging(settings.log_level)
     db = await initialize_database(settings.db_path, settings.registry_seed_path)
@@ -68,6 +71,7 @@ async def _scan(settings: Settings) -> None:
         api_base=settings.vk_api_base,
         use_execute=settings.vk_use_execute,
     )
+    vk.on_request = recorder(db, settings)
     scanner = Scanner(db, vk, build_classifier(settings), settings)
 
     async def progress(done: int, total: int, stats: TickStats) -> None:
