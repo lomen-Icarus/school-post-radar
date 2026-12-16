@@ -21,12 +21,12 @@ from radar.db.repo import RegionState, Subscriber
 from radar.registry.municipalities import BY_ID
 
 
-def home_menu() -> InlineKeyboardMarkup:
+def home_menu(platform: str = "telegram") -> InlineKeyboardMarkup:
     """Главное меню бота: сверху «Радар школ», под ним остальные разделы по два в ряд."""
     kb = InlineKeyboardBuilder()
     kb.button(text=RADAR_LABEL, callback_data=MenuCb(section="main"), style="primary")
     for section in TOOLS:
-        kb.button(text=soon_button(section), callback_data=MenuCb(section=section))
+        kb.button(text=soon_button(section, platform), callback_data=MenuCb(section=section))
     kb.adjust(1, 2)
     return kb.as_markup()
 

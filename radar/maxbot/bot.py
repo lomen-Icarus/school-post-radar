@@ -266,7 +266,7 @@ class MaxBot:
         elif state == "timezone":
             await self._on_timezone_input(ctx, text)
         else:
-            await self._show(ctx, services.home_screen("Я отвечаю на команды и кнопки:"))
+            await self._show(ctx, services.home_screen("Я отвечаю на команды и кнопки:", platform=PLATFORM))
 
     async def _on_callback(self, update: dict[str, Any]) -> None:
         callback = update.get("callback") or {}
@@ -354,7 +354,7 @@ class MaxBot:
             await self._cmd_start(ctx)
         elif name == "menu":
             self.states.pop(ctx.sub.chat_id, None)
-            await self._show(ctx, services.home_screen())
+            await self._show(ctx, services.home_screen(platform=PLATFORM))
         elif name in ("radar", "settings"):
             self.states.pop(ctx.sub.chat_id, None)
             await self._show(ctx, await self._main_screen(self.db, ctx.sub))
@@ -394,12 +394,12 @@ class MaxBot:
             self.states.pop(ctx.sub.chat_id, None)
             await self._show(ctx, await self._main_screen(self.db, ctx.sub, "Отменено."))
         elif not ctx.is_group:
-            await self._show(ctx, services.home_screen("Такой команды нет. Меню:"))
+            await self._show(ctx, services.home_screen("Такой команды нет. Меню:", platform=PLATFORM))
 
     async def _cmd_start(self, ctx: Ctx) -> None:
         self.states.pop(ctx.sub.chat_id, None)
         intro = texts.welcome(ctx.first_name if not ctx.is_group else None, ctx.created, ctx.sub)
-        await self._show(ctx, services.home_screen(intro))
+        await self._show(ctx, services.home_screen(intro, platform=PLATFORM))
 
     async def _admin_command(self, ctx: Ctx, name: str, arg: str) -> None:
         if name == "stats":
@@ -509,11 +509,9 @@ class MaxBot:
             section = data.section
             if section == "home":
                 self.states.pop(sub.chat_id, None)
-                await self._show(ctx, services.home_screen())
-            elif section in texts.SOON_TOOLS:
-                await self._toast(ctx, texts.soon_toast(section))
-            elif section in texts.LIVE_TOOLS:
-                await self._toast(ctx, texts.CIRCLE_MAX_TOAST)
+                await self._show(ctx, services.home_screen(platform=PLATFORM))
+            elif texts.is_soon(section, PLATFORM):
+                await self._toast(ctx, texts.soon_toast(section, PLATFORM))
             elif section == "main":
                 self.states.pop(sub.chat_id, None)
                 await self._show(ctx, await self._main_screen(db, sub))

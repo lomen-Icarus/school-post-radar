@@ -81,9 +81,9 @@ def valid_timezone(raw: str) -> bool:
 
 
 # -------------------------------------------------------------------- экраны
-def home_screen(intro: str | None = None) -> Screen:
-    """Главное меню бота: «Радар школ» и разделы, которые пока в разработке."""
-    return Screen(texts.home_text(intro), keyboards.home_menu())
+def home_screen(intro: str | None = None, *, platform: str = "telegram") -> Screen:
+    """Главное меню бота: «Радар школ» и остальные разделы (в MAX у части из них своя дата запуска)."""
+    return Screen(texts.home_text(intro, platform), keyboards.home_menu(platform))
 
 
 async def main_screen(
