@@ -21,9 +21,8 @@ KIND_LABELS = {
 }
 
 
-# Разделы главного меню, которые пока в разработке: section кнопки → (подпись, дата запуска или "").
-# Кнопки уже видны, но при нажатии бот только сообщает, когда раздел появится.
-SOON_TOOLS: dict[str, tuple[str, str]] = {
+# Разделы главного меню под «Радаром»: section кнопки → (подпись, дата запуска или "").
+TOOLS: dict[str, tuple[str, str]] = {
     "t_circle": ("⭕ Кружочек", ""),
     "t_wmark": ("💧 Вотермарка", ""),
     "t_edit": ("🎬 Монтаж", "12.01.27"),
@@ -31,11 +30,15 @@ SOON_TOOLS: dict[str, tuple[str, str]] = {
     "t_photo": ("🖼 Обр. фото", "01.01.28"),
     "t_draw": ("🎨 Рисовать", "01.01.27"),
 }
+# Готовые разделы; остальные кнопки уже видны, но при нажатии бот только сообщает, когда раздел появится.
+LIVE_TOOLS = frozenset({"t_circle"})
+SOON_TOOLS: dict[str, tuple[str, str]] = {k: v for k, v in TOOLS.items() if k not in LIVE_TOOLS}
+CIRCLE_MAX_TOAST = "⭕ Кружочек работает в Telegram: в MAX нет круглых видеосообщений."
 RADAR_LABEL = "🛰 Радар школ"
 
 
 def soon_button(section: str) -> str:
-    label, since = SOON_TOOLS[section]
+    label, since = TOOLS[section]
     return f"{label} · с {since}" if since else label
 
 
@@ -50,7 +53,8 @@ def home_text(intro: str | None = None) -> str:
     body = (
         "<b>🏠 Главное меню</b>\n\n"
         f"{RADAR_LABEL} — достижения учеников из ВК-сообществ школ: настройки, накопленное и уже "
-        "отправленное.\n\n"
+        "отправленное.\n"
+        "⭕ Кружочек — пришли видео, получишь круглое видеосообщение Telegram.\n\n"
         "Остальные разделы пока в разработке, рядом с ними указана дата запуска."
     )
     return f"{intro}\n\n{body}" if intro else body

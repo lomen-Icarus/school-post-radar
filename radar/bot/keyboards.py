@@ -16,16 +16,16 @@ from radar.bot.callbacks import (
     RegionPostsCb,
     SchedCb,
 )
-from radar.bot.texts import FORMAT_LABELS, KIND_LABELS, RADAR_LABEL, SOON_TOOLS, soon_button
+from radar.bot.texts import FORMAT_LABELS, KIND_LABELS, RADAR_LABEL, TOOLS, soon_button
 from radar.db.repo import RegionState, Subscriber
 from radar.registry.municipalities import BY_ID
 
 
 def home_menu() -> InlineKeyboardMarkup:
-    """Главное меню бота: сверху «Радар школ», под ним разделы в разработке по два в ряд."""
+    """Главное меню бота: сверху «Радар школ», под ним остальные разделы по два в ряд."""
     kb = InlineKeyboardBuilder()
     kb.button(text=RADAR_LABEL, callback_data=MenuCb(section="main"), style="primary")
-    for section in SOON_TOOLS:
+    for section in TOOLS:
         kb.button(text=soon_button(section), callback_data=MenuCb(section=section))
     kb.adjust(1, 2)
     return kb.as_markup()
