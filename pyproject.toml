@@ -13,6 +13,8 @@ dependencies = [
     "APScheduler>=3.11,<4",
     "tzdata>=2024.1",
     "imageio-ffmpeg>=0.8,<1",
+    "Pillow>=13,<14",
+    "pillow-heif>=1.9,<2",
 ]
 
 [project.optional-dependencies]
@@ -20,6 +22,7 @@ dev = [
     "pytest>=9,<10",
     "pytest-asyncio>=1.4,<2",
     "ruff>=0.16",
+    "numpy>=2",
 ]
 
 [project.scripts]
@@ -33,7 +36,7 @@ build-backend = "setuptools.build_meta"
 include = ["radar*"]
 
 [tool.setuptools.package-data]
-radar = ["db/migrations/*.sql", "maxbot/*.pem"]
+radar = ["db/migrations/*.sql", "maxbot/*.pem", "watermark/assets/*.png"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

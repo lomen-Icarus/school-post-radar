@@ -38,7 +38,10 @@ class FakeMax:
     def handler(self, request: httpx.Request) -> httpx.Response:
         url = urlsplit(str(request.url))
         params = {k: v[0] for k, v in parse_qs(url.query).items()}
-        body = json.loads(request.content) if request.content else None
+        try:
+            body = json.loads(request.content) if request.content else None
+        except ValueError:  # загрузка файла: multipart, не JSON
+            body = None
         self.calls.append(
             {
                 "method": request.method,
