@@ -12,6 +12,7 @@ dependencies = [
     "pydantic-settings>=2.15,<3",
     "APScheduler>=3.11,<4",
     "tzdata>=2024.1",
+    "imageio-ffmpeg>=0.8,<1",
 ]
 
 [project.optional-dependencies]

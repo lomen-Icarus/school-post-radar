@@ -6,11 +6,13 @@ import logging
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
+from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.client.telegram import TelegramAPIServer
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand, BotCommandScopeChat
 
-from radar.bot.handlers import admin, feedback, picks, regions, start, status
+from radar.bot.handlers import admin, circle, feedback, picks, regions, start, status
 from radar.bot.handlers import settings as settings_handlers
 from radar.bot.middlewares import AccessMiddleware, SubscriberMiddleware
 from radar.config import Settings
@@ -21,6 +23,7 @@ log = logging.getLogger(__name__)
 USER_COMMANDS = [
     BotCommand(command="start", description="Главное меню"),
     BotCommand(command="radar", description="Радар школ"),
+    BotCommand(command="circle", description="Кружочек из видео"),
     BotCommand(command="settings", description="Настройки уведомлений"),
     BotCommand(command="regions", description="Территории"),
     BotCommand(command="status", description="Что происходит сейчас"),
@@ -43,8 +46,16 @@ ADMIN_COMMANDS = [
 
 
 def create_bot(settings: Settings) -> Bot:
+    session = None
+    if settings.telegram_api_url.strip():
+        server = TelegramAPIServer.from_base(
+            settings.telegram_api_url.strip(), is_local=settings.telegram_api_local
+        )
+        session = AiohttpSession(api=server)
+        log.info("Telegram Bot API: свой сервер %s", settings.telegram_api_url.strip())
     return Bot(
         token=settings.bot_token,
+        session=session,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML, link_preview_is_disabled=True),
     )
 
@@ -63,6 +74,8 @@ def create_dispatcher(settings: Settings, db: Database, **deps: object) -> Dispa
     dp.callback_query.middleware(subscriber_mw)
     dp.include_router(start.build_router())
     dp.include_router(settings_handlers.build_router())
+    # После настроек: их текстовые шаги привязаны к FSM и должны срабатывать раньше ожидания «Кружочка».
+    dp.include_router(circle.build_router(settings, db))
     dp.include_router(regions.build_router())
     dp.include_router(status.build_router())
     dp.include_router(picks.build_router())

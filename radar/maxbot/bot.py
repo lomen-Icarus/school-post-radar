@@ -512,6 +512,8 @@ class MaxBot:
                 await self._show(ctx, services.home_screen())
             elif section in texts.SOON_TOOLS:
                 await self._toast(ctx, texts.soon_toast(section))
+            elif section in texts.LIVE_TOOLS:
+                await self._toast(ctx, texts.CIRCLE_MAX_TOAST)
             elif section == "main":
                 self.states.pop(sub.chat_id, None)
                 await self._show(ctx, await self._main_screen(db, sub))

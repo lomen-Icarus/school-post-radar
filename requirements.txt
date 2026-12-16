@@ -8,3 +8,5 @@ pydantic==2.13.1
 pydantic-settings==2.15.0
 APScheduler==3.11.3
 tzdata==2026.2
+# ffmpeg для «Кружочка»: статическая сборка в колесе, ставить системный пакет не нужно.
+imageio-ffmpeg==0.8.2

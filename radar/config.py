@@ -28,6 +28,16 @@ class Settings(BaseSettings):
     bot_token: str = ""
     admin_ids_raw: str = Field(default="", alias="ADMIN_IDS")
     allowed_user_ids_raw: str = Field(default="", alias="ALLOWED_USER_IDS")
+    # Свой Bot API сервер (telegram-bot-api): снимает лимит 20 МБ на скачивание видео для «Кружочка».
+    # Пусто — официальный api.telegram.org. Пример: http://127.0.0.1:8081
+    telegram_api_url: str = ""
+    # Сервер запущен с --local: файлы он отдаёт путями на диске, бот читает их напрямую.
+    telegram_api_local: bool = True
+
+    # «Кружочек»: предельный размер присланного видео (МБ); 0 — по возможностям сервера Bot API
+    # (официальный — 20 МБ, свой — 2000 МБ). FFMPEG_PATH — пусто: ffmpeg из PATH или из imageio-ffmpeg.
+    circle_max_mb: int = Field(default=0, ge=0, le=2000)
+    ffmpeg_path: str = ""
 
     # MAX (пусто — только Telegram). Токен выдаёт платформа business.max.ru → «Чат-боты».
     max_bot_token: str = ""
@@ -111,6 +121,12 @@ class Settings(BaseSettings):
     @property
     def max_allowed_user_ids(self) -> list[int]:
         return _parse_int_list(self.max_allowed_user_ids_raw)
+
+    @property
+    def circle_max_bytes(self) -> int:
+        if self.circle_max_mb:
+            return self.circle_max_mb * 1024 * 1024
+        return (2000 if self.telegram_api_url.strip() else 20) * 1024 * 1024
 
     @property
     def telegram_enabled(self) -> bool:
