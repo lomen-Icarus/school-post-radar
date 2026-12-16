@@ -33,28 +33,46 @@ TOOLS: dict[str, tuple[str, str]] = {
 # Готовые разделы; остальные кнопки уже видны, но при нажатии бот только сообщает, когда раздел появится.
 LIVE_TOOLS = frozenset({"t_circle"})
 SOON_TOOLS: dict[str, tuple[str, str]] = {k: v for k, v in TOOLS.items() if k not in LIVE_TOOLS}
-CIRCLE_MAX_TOAST = "⭕ Кружочек работает в Telegram: в MAX нет круглых видеосообщений."
+# В MAX бот не может отправить настоящий кружок (в Bot API MAX нет такого вложения), поэтому там
+# «Кружочек» пока заглушка со своей датой запуска; в Telegram он уже работает.
+MAX_TOOL_DATES: dict[str, str] = {"t_circle": "01.01.28"}
+
+
+def tool_since(section: str, platform: str = "telegram") -> str:
+    if platform == "max" and section in MAX_TOOL_DATES:
+        return MAX_TOOL_DATES[section]
+    return TOOLS[section][1]
+
+
+def is_soon(section: str, platform: str = "telegram") -> bool:
+    return section in SOON_TOOLS or (platform == "max" and section in MAX_TOOL_DATES)
+
+
 RADAR_LABEL = "🛰 Радар школ"
 
 
-def soon_button(section: str) -> str:
-    label, since = TOOLS[section]
+def soon_button(section: str, platform: str = "telegram") -> str:
+    label, since = TOOLS[section][0], tool_since(section, platform)
     return f"{label} · с {since}" if since else label
 
 
-def soon_toast(section: str) -> str:
-    label, since = SOON_TOOLS[section]
+def soon_toast(section: str, platform: str = "telegram") -> str:
+    label, since = TOOLS[section][0], tool_since(section, platform)
     day, month, year = since.split(".") if since else ("", "", "")
     when = f"появится с {day}.{month}.20{year}" if since else "в разработке"
-    return f"{label} — {when}. Пока раздел пустой."
+    tail = " В Telegram уже работает." if section in LIVE_TOOLS else ""
+    return f"{label} — {when}. Пока раздел пустой.{tail}"
 
 
-def home_text(intro: str | None = None) -> str:
+def home_text(intro: str | None = None, platform: str = "telegram") -> str:
+    circle = (
+        "⭕ Кружочек — пришли видео, получишь круглое видеосообщение Telegram.\n" if platform != "max" else ""
+    )
     body = (
         "<b>🏠 Главное меню</b>\n\n"
         f"{RADAR_LABEL} — достижения учеников из ВК-сообществ школ: настройки, накопленное и уже "
         "отправленное.\n"
-        "⭕ Кружочек — пришли видео, получишь круглое видеосообщение Telegram.\n\n"
+        f"{circle}\n"
         "Остальные разделы пока в разработке, рядом с ними указана дата запуска."
     )
     return f"{intro}\n\n{body}" if intro else body

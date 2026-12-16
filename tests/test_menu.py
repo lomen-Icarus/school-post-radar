@@ -5,7 +5,7 @@ from __future__ import annotations
 from aiogram.methods import EditMessageText
 from aiogram.types import Chat, User
 
-from radar.bot import formatting, keyboards, picker, services, texts
+from radar.bot import formatting, keyboards, picker, services
 from radar.bot.callbacks import KindCb, MenuCb, PickCb
 from radar.config import Settings
 from radar.db import repo
@@ -327,9 +327,13 @@ async def test_telegram_home_radar_and_soon_buttons(db, settings):
 async def test_max_home_and_soon_buttons(db, settings, fake, client):  # noqa: F811
     bot = _bot(db, settings, client)
     await bot.handle_update(_max_message(62, "/menu"))
-    assert "Главное меню" in fake.sent()[-1]["json"]["text"]
+    home = fake.sent()[-1]["json"]
+    assert "Главное меню" in home["text"] and "видеосообщение Telegram" not in home["text"]
+    assert "⭕ Кружочек · с 01.01.28" in str(home["attachments"])
     await bot.handle_update(_max_callback(62, MenuCb(section="t_circle").pack()))
-    assert fake.answers()[-1]["json"]["notification"] == texts.CIRCLE_MAX_TOAST
+    assert fake.answers()[-1]["json"]["notification"] == (
+        "⭕ Кружочек — появится с 01.01.2028. Пока раздел пустой. В Telegram уже работает."
+    )
     await bot.handle_update(_max_callback(62, MenuCb(section="t_wmark").pack()))
     assert fake.answers()[-1]["json"]["notification"] == "💧 Вотермарка — в разработке. Пока раздел пустой."
     await bot.handle_update(_max_callback(62, MenuCb(section="main").pack()))
