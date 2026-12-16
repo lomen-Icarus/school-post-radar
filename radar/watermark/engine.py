@@ -209,6 +209,9 @@ def _open(src: Path, *, load: bool = True):
     Image = _pil()
     try:
         im = Image.open(src)
+        if im.width * im.height > MAX_PIXELS:  # Pillow сам ругается только с двойного лимита
+            im.close()
+            raise Image.DecompressionBombError("too many pixels")
         if load:
             im.load()
     except Image.DecompressionBombError as exc:
