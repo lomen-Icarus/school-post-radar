@@ -29,6 +29,7 @@ from radar.bot.callbacks import (
     RegionCb,
     RegionPostsCb,
     SchedCb,
+    WmCb,
 )
 from radar.classify.service import Classifier
 from radar.config import Settings
@@ -36,6 +37,7 @@ from radar.db import repo
 from radar.db.connection import Database
 from radar.maxbot.client import MaxApiError, MaxClient
 from radar.maxbot.markup import to_max_attachments
+from radar.maxbot.watermark import MaxWatermark, image_attachment
 from radar.pipeline.notifier import Notifier
 from radar.pipeline.scanner import Scanner, TickStats
 from radar.utils.timeutil import format_times, parse_times
@@ -55,6 +57,7 @@ UPDATE_TYPES = [
 USER_COMMANDS = [
     ("start", "Главное меню"),
     ("radar", "Радар школ"),
+    ("watermark", "Знак ВИШ на фото"),
     ("settings", "Настройки уведомлений"),
     ("regions", "Территории"),
     ("status", "Что происходит сейчас"),
@@ -78,6 +81,7 @@ _CALLBACKS: dict[str, type[CallbackData]] = {
     "noop": NoopCb,
     "kd": KindCb,
     "pk": PickCb,
+    "wm": WmCb,
 }
 SCAN_PROGRESS_EVERY = 5.0  # секунд между правками сообщения о ходе обхода
 
@@ -130,6 +134,7 @@ class MaxBot:
         self.restricted = bool(settings.max_allowed_user_ids)
         self.states: dict[int, str] = {}  # внутренний chat_id → ожидаемый ввод (custom_times | timezone)
         self._tasks: set[asyncio.Task[Any]] = set()
+        self.watermark = MaxWatermark(self)
 
     # --------------------------------------------------------------- запуск
     async def setup(self) -> dict[str, Any]:
@@ -242,7 +247,8 @@ class MaxBot:
         if target is None:
             return
         text = ((message.get("body") or {}).get("text") or "").strip()
-        if not text:
+        image = image_attachment(message)
+        if not text and image is None:
             return
         is_command = text.startswith("/")
         user_id = sender.get("user_id")
@@ -254,11 +260,21 @@ class MaxBot:
             return
         existing = await repo.get_platform_subscriber(self.db, PLATFORM, int(target))
         state = self.states.get(existing.chat_id) if existing else None
-        if chat_type == "chat" and not is_command and state is None:
+        wants_image = image is not None and (
+            chat_type == "dialog" or (existing is not None and self.watermark.wants(existing.chat_id, False))
+        )
+        if chat_type == "chat" and not is_command and state is None and not wants_image:
             return  # обычная переписка в группе боту не адресована
         sub, created = await self._subscriber(chat_type, int(target), sender)
         ctx = Ctx(sub, created, user_id, sender.get("first_name") or sender.get("name"))
-        if is_command:
+        if wants_image and not is_command:
+            assert image is not None
+            self.watermark.spawn(
+                self.watermark.on_image(ctx, image)
+            )  # скачивание и рендер не держат опрос событий
+        elif not text:
+            return
+        elif is_command:
             name, _, arg = text[1:].partition(" ")
             await self._command(ctx, name.split("@", 1)[0].lower(), arg.strip())
         elif state == "custom_times":
@@ -358,6 +374,8 @@ class MaxBot:
         elif name in ("radar", "settings"):
             self.states.pop(ctx.sub.chat_id, None)
             await self._show(ctx, await self._main_screen(self.db, ctx.sub))
+        elif name == "watermark":
+            await self.watermark.open(ctx)
         elif name == "help":
             await self._show(ctx, await services.help_screen(self.db, self.settings))
         elif name == "regions":
@@ -512,6 +530,8 @@ class MaxBot:
                 await self._show(ctx, services.home_screen())
             elif section in texts.SOON_TOOLS:
                 await self._toast(ctx, texts.soon_toast(section))
+            elif section == "t_wmark":
+                await self.watermark.open(ctx)
             elif section in texts.LIVE_TOOLS:
                 await self._toast(ctx, texts.CIRCLE_MAX_TOAST)
             elif section == "main":
@@ -596,6 +616,8 @@ class MaxBot:
                 await self._show(ctx, await services.pick_screen(db, self.settings, sub, data))
         elif isinstance(data, NoopCb):
             await self._toast(ctx, "Уже отмечено")
+        elif isinstance(data, WmCb):
+            await self.watermark.on_callback(ctx, data)
 
     async def _schedule_callback(self, ctx: Ctx, data: SchedCb) -> None:
         sub = ctx.sub

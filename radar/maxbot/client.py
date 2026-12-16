@@ -1,7 +1,7 @@
 """Минимальный асинхронный клиент Bot API мессенджера MAX (https://dev.max.ru/docs-api).
 
 Только то, что нужно радару: сообщения с inline-клавиатурой, ответы на нажатия кнопок, команды,
-long polling и подписка на webhook. Особенности API, которые здесь учтены:
+long polling, подписка на webhook и файлы (скачать вложение, загрузить и отправить файл). Особенности API, которые здесь учтены:
 
 * сервер ``platform-api2.max.ru``; токен передаётся заголовком ``Authorization`` (query больше не принимается);
 * сертификат сервера выдан удостоверяющим центром Минцифры — корневой сертификат лежит рядом
@@ -30,6 +30,7 @@ RUSSIAN_TRUSTED_ROOT_CA = Path(__file__).with_name("russian_trusted_root_ca.pem"
 TEXT_LIMIT = 4000
 PER_CHAT_INTERVAL = 0.55  # «не более двух сообщений в секунду в один диалог, групповой чат или канал»
 RETRY_STATUSES = {429, 500, 502, 503, 504}
+ATTACHMENT_RETRY_DELAYS = (0.5, 1.0, 2.0, 4.0, 8.0)
 
 
 class MaxApiError(Exception):
@@ -103,10 +104,13 @@ class MaxClient:
             "headers": {"Authorization": token, "User-Agent": "school-post-radar"},
             "timeout": httpx.Timeout(30.0, connect=10.0),
         }
+        self._transport = transport
+        self._verify: ssl.SSLContext | None = None
         if transport is not None:
             kwargs["transport"] = transport
         else:
-            kwargs["verify"] = build_ssl_context()
+            self._verify = build_ssl_context()
+            kwargs["verify"] = self._verify
         self._http = httpx.AsyncClient(**kwargs)
 
     async def close(self) -> None:
@@ -241,6 +245,82 @@ class MaxClient:
             json=body,
             chat_key=chat_key,
         )
+
+    # ------------------------------------------------------------- файлы
+    async def download(self, url: str, dest: Path, *, max_bytes: int) -> int:
+        """Скачать вложение по ссылке из события. Ссылка ведёт на хранилище MAX; токен бота туда не шлём."""
+        size = 0
+        try:
+            async with (
+                httpx.AsyncClient(
+                    timeout=httpx.Timeout(120.0, connect=10.0),
+                    follow_redirects=True,
+                    **({"transport": self._transport} if self._transport else {"verify": self._verify}),
+                ) as http,
+                http.stream("GET", url) as resp,
+            ):
+                if resp.status_code >= 400:
+                    raise MaxApiError(resp.status_code, "download", "файл не скачался", "GET file")
+                with dest.open("wb") as fh:
+                    async for chunk in resp.aiter_bytes(1 << 16):
+                        size += len(chunk)
+                        if size > max_bytes:
+                            raise MaxApiError(413, "too.big", "файл больше лимита", "GET file")
+                        fh.write(chunk)
+        except (httpx.TransportError, httpx.TimeoutException) as exc:
+            raise MaxApiError(-1, "network", str(exc), "GET file") from exc
+        return size
+
+    async def upload(self, path: Path, filename: str, kind: str = "file") -> dict[str, Any]:
+        """Загрузить файл (POST /uploads → POST на выданный url) и вернуть вложение для POST /messages.
+
+        Токен файла и картинки приходит в ответе на саму загрузку (у картинки — в словаре photos); токен
+        из ответа /uploads — запасной вариант, он бывает у видео и аудио.
+        """
+        endpoint = await self.request("POST", "/uploads", params={"type": kind})
+        url = (endpoint or {}).get("url")
+        if not url:
+            raise MaxApiError(200, "upload", "MAX не выдал адрес для загрузки", "POST /uploads")
+        await self._pacer.wait(None)
+        try:
+            with path.open("rb") as fh:
+                resp = await self._http.post(
+                    url, files={"data": (filename, fh)}, timeout=httpx.Timeout(300.0, connect=10.0)
+                )
+        except (httpx.TransportError, httpx.TimeoutException) as exc:
+            raise MaxApiError(-1, "network", str(exc), "POST upload") from exc
+        if resp.status_code >= 400:
+            raise MaxApiError(resp.status_code, "upload", resp.text[:300], "POST upload")
+        data = _json_or_none(resp) or {}
+        if kind == "image" and isinstance(data.get("photos"), dict) and data["photos"]:
+            return {"type": "image", "payload": {"photos": data["photos"]}}
+        token = data.get("token") or (endpoint or {}).get("token")
+        if not token:
+            raise MaxApiError(200, "upload", "MAX не вернул токен файла", "POST upload")
+        return {"type": kind, "payload": {"token": token}}
+
+    async def send_with_file(
+        self,
+        text: str,
+        attachment: dict[str, Any],
+        *,
+        keyboard: list[dict[str, Any]] | None = None,
+        user_id: int | None = None,
+        chat_id: int | None = None,
+    ) -> str | None:
+        """Сообщение с файлом. Пока MAX обрабатывает загрузку, он отвечает attachment.not.ready — ждём и повторяем."""
+        attachments = [attachment, *(keyboard or [])]
+        for delay in (*ATTACHMENT_RETRY_DELAYS, None):
+            try:
+                return await self.send_message(
+                    text, user_id=user_id, chat_id=chat_id, attachments=attachments
+                )
+            except MaxApiError as exc:
+                not_ready = "not.ready" in exc.code or "not.processed" in exc.message
+                if not not_ready or delay is None:
+                    raise
+                await asyncio.sleep(delay)
+        return None
 
     async def list_subscriptions(self) -> list[dict[str, Any]]:
         data = await self.request("GET", "/subscriptions")

@@ -31,7 +31,7 @@ TOOLS: dict[str, tuple[str, str]] = {
     "t_draw": ("🎨 Рисовать", "01.01.27"),
 }
 # Готовые разделы; остальные кнопки уже видны, но при нажатии бот только сообщает, когда раздел появится.
-LIVE_TOOLS = frozenset({"t_circle"})
+LIVE_TOOLS = frozenset({"t_circle", "t_wmark"})
 SOON_TOOLS: dict[str, tuple[str, str]] = {k: v for k, v in TOOLS.items() if k not in LIVE_TOOLS}
 CIRCLE_MAX_TOAST = "⭕ Кружочек работает в Telegram: в MAX нет круглых видеосообщений."
 RADAR_LABEL = "🛰 Радар школ"
@@ -54,7 +54,8 @@ def home_text(intro: str | None = None) -> str:
         "<b>🏠 Главное меню</b>\n\n"
         f"{RADAR_LABEL} — достижения учеников из ВК-сообществ школ: настройки, накопленное и уже "
         "отправленное.\n"
-        "⭕ Кружочек — пришли видео, получишь круглое видеосообщение Telegram.\n\n"
+        "⭕ Кружочек — пришли видео, получишь круглое видеосообщение Telegram.\n"
+        "💧 Вотермарка — пришли фото, поставлю знак ВИШ по стандарту команды.\n\n"
         "Остальные разделы пока в разработке, рядом с ними указана дата запуска."
     )
     return f"{intro}\n\n{body}" if intro else body
