@@ -182,7 +182,10 @@ class RenderResult:
 
 
 def _pil():
-    from PIL import Image
+    try:
+        from PIL import Image
+    except ImportError as exc:  # pip на сервере не доставил пакет — см. radar/utils/deps.py
+        raise WatermarkError("На сервере не установлена библиотека Pillow, перезапустите бота") from exc
 
     try:  # HEIC/HEIF с айфонов — если установлен pillow-heif
         import pillow_heif
