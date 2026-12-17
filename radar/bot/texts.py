@@ -21,7 +21,7 @@ KIND_LABELS = {
 }
 
 
-# Разделы главного меню под «Радаром»: section кнопки → (подпись, дата запуска или "").
+# Разделы главного меню под «Победами Абитуриента»: section кнопки → (подпись, дата запуска или "").
 TOOLS: dict[str, tuple[str, str]] = {
     "t_circle": ("⭕ Кружочек", ""),
     "t_wmark": ("💧 Вотермарка", ""),
@@ -34,7 +34,7 @@ TOOLS: dict[str, tuple[str, str]] = {
 LIVE_TOOLS = frozenset({"t_circle", "t_wmark"})
 SOON_TOOLS: dict[str, tuple[str, str]] = {k: v for k, v in TOOLS.items() if k not in LIVE_TOOLS}
 CIRCLE_MAX_TOAST = "⭕ Кружочек работает в Telegram: в MAX нет круглых видеосообщений."
-RADAR_LABEL = "🛰 Радар школ"
+RADAR_LABEL = "🎓 Победы Абитуриента"
 
 
 def soon_button(section: str) -> str:
@@ -97,7 +97,7 @@ def help_text(settings: Settings, communities_total: int) -> str:
         "• Найденное приходит пачкой в выбранное время или сразу — как настроите.\n\n"
         "<b>Команды</b>\n"
         "/start или /menu — главное меню\n"
-        "/radar или /settings — Радар школ: настройки и кнопки\n"
+        "/radar или /settings — Победы Абитуриента: настройки и кнопки\n"
         "/regions — территории\n"
         "/status — что происходит сейчас\n"
         "/digest — прислать накопленное сейчас\n"

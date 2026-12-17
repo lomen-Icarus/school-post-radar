@@ -22,7 +22,7 @@ from radar.registry.municipalities import BY_ID
 
 
 def home_menu() -> InlineKeyboardMarkup:
-    """Главное меню бота: сверху «Радар школ», под ним остальные разделы по два в ряд."""
+    """Главное меню бота: сверху «Победы Абитуриента», под ним остальные разделы по два в ряд."""
     kb = InlineKeyboardBuilder()
     kb.button(text=RADAR_LABEL, callback_data=MenuCb(section="main"), style="primary")
     for section in TOOLS:
@@ -34,7 +34,7 @@ def home_menu() -> InlineKeyboardMarkup:
 def main_menu(
     sub: Subscriber, enabled_regions: int, total_regions: int, pending: int | None = None
 ) -> InlineKeyboardMarkup:
-    """Меню «Радар школ» (section «main»): сверху — настройки по две в ряд, ниже — накопленное и уже
+    """Меню «Победы Абитуриента» (section «main»): сверху — настройки по две в ряд, ниже — накопленное и уже
     отправленное, в самом низу — возврат в главное меню бота."""
     kb = InlineKeyboardBuilder()
     mode_label = "⚡ Режим: сразу" if sub.mode == "instant" else "📦 Режим: дайджест"

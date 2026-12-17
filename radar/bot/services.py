@@ -82,14 +82,14 @@ def valid_timezone(raw: str) -> bool:
 
 # -------------------------------------------------------------------- экраны
 def home_screen(intro: str | None = None) -> Screen:
-    """Главное меню бота: «Радар школ» и разделы, которые пока в разработке."""
+    """Главное меню бота: «Победы Абитуриента» и разделы, которые пока в разработке."""
     return Screen(texts.home_text(intro), keyboards.home_menu())
 
 
 async def main_screen(
     db: Database, sub: repo.Subscriber, intro: str | None = None, settings: Settings | None = None
 ) -> Screen:
-    """Экран «Радар школ» (настройки и действия). С settings на кнопке «Прислать накопленное» показывается число постов."""
+    """Экран «Победы Абитуриента» (настройки и действия). С settings на кнопке «Прислать накопленное» показывается число постов."""
     regions = await repo.list_regions(db, sub.profile_id)
     enabled = sum(1 for r in regions if r.enabled)
     body = texts.settings_overview(sub, enabled, len(regions))
