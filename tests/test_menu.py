@@ -289,7 +289,7 @@ async def test_home_menu_radar_on_top_and_soon_tools_below():
     screen = services.home_screen()
     rows = [[b.text for b in row] for row in screen.markup.inline_keyboard]
     assert rows == [
-        ["🛰 Радар школ"],
+        ["🎓 Победы Абитуриента"],
         ["⭕ Кружочек", "💧 Вотермарка"],
         ["🎬 Монтаж · с 12.01.27", "✨ Виш AI · с 01.03.27"],
         ["🖼 Обр. фото · с 01.01.28", "🎨 Рисовать · с 01.01.27"],
@@ -305,7 +305,7 @@ async def test_radar_menu_has_way_back_home(db, settings):
     last = screen.markup.inline_keyboard[-1]
     assert [b.text for b in last] == ["🏠 Главное меню"]
     assert last[0].callback_data == MenuCb(section="home").pack()
-    assert screen.text.startswith("<b>🛰 Радар школ")
+    assert screen.text.startswith("<b>🎓 Победы Абитуриента")
 
 
 async def test_telegram_home_radar_and_soon_buttons(db, settings):
@@ -333,6 +333,6 @@ async def test_max_home_and_soon_buttons(db, settings, fake, client):  # noqa: F
     await bot.handle_update(_max_callback(62, MenuCb(section="t_wmark").pack()))
     assert "Кидай фото" in fake.answers()[-1]["json"]["message"]["text"]
     await bot.handle_update(_max_callback(62, MenuCb(section="main").pack()))
-    assert "Радар школ" in fake.answers()[-1]["json"]["message"]["text"]
+    assert "Победы Абитуриента" in fake.answers()[-1]["json"]["message"]["text"]
     await bot.handle_update(_max_callback(62, MenuCb(section="home").pack()))
     assert "Главное меню" in fake.answers()[-1]["json"]["message"]["text"]

@@ -61,7 +61,8 @@ class WatermarkFlow:
         self, db: Database, store: PhotoStore | None = None, *, max_bytes: int, platform: str
     ) -> None:
         self.db = db
-        self.store = store or PhotoStore()
+        # У каждого мессенджера своя временная папка: иначе первый запуск одного стирал бы файлы другого.
+        self.store = store or PhotoStore(name=f"radar-watermark-{platform}")
         self.max_bytes = max_bytes
         self.platform = platform
 
@@ -115,8 +116,7 @@ class WatermarkFlow:
         chosen = p.custom if session.mode == "custom" else p.base
         photo = WmPhoto(no=no, path=path, name=name, info=info, compressed=compressed, opts=replace(chosen))
         self.store.add(session, photo)
-        if engine.is_tall(info.width, info.height):
-            return Step(Screen(ui.ask_crop_text(photo), ui.ask_crop_markup(photo)), new=True)
+        # Вытянутый кадр тоже сразу получает знак; обрезать его можно кнопками под готовым файлом.
         return Step(job=Job(photo, photo.opts))
 
     async def panel(self, chat_id: int, photo: WmPhoto) -> Screen:
@@ -166,10 +166,10 @@ class WatermarkFlow:
         elif a == "sh":
             shift = 0 if v == "0" else photo.opts.shift + _int(v, SHIFT_STEP)
             photo.opts = replace(photo.opts, shift=max(-100, min(100, shift)))
-        elif a == "ask" and v in CROPS:
+        elif a == "ask" and v in CROPS:  # кнопка обрезки под готовым файлом: пересобрать фото
             photo.opts = replace(photo.opts, crop=v, shift=0)
-            note = Screen(f"{ui.TITLE} · фото {photo.no}: ставлю знак ({photo.opts.summary()})…")
-            return Step(note, job=Job(photo, photo.opts))
+            label = "Убираю обрезку…" if v == "keep" else f"Обрезаю до {CROPS[v][0]}…"
+            return Step(toast=label, job=Job(photo, photo.opts))
         elif a == "edit":
             return Step(self._panel(photo, p.base), new=True)
         elif a == "prev":
