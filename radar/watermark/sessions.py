@@ -40,6 +40,7 @@ class WmSession:
     photos: dict[int, WmPhoto] = field(default_factory=dict)
     next_no: int = 1
     waiting: bool = False  # в группе: человек открыл раздел и бот ждёт фото
+    mode: str = "std"  # std — стандартный знак, custom — настройки из экрана «Настроить»
     touched: float = field(default_factory=time.monotonic)
 
     def touch(self) -> None:

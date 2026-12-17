@@ -43,41 +43,84 @@ def _mb(size: int) -> str:
     return f"{size / 1024 / 1024:.0f} МБ"
 
 
+def _limit(max_bytes: int, platform: str) -> str:
+    tail = " (ограничение Telegram для ботов)" if platform == "tg" else ""
+    return f"Файл — до {_mb(max_bytes)}{tail}."
+
+
 def intro_text(prefs: WmPrefs, max_bytes: int, platform: str) -> str:
-    auto = (
-        "<b>вкл</b> — каждое новое фото сразу получает базовый знак"
-        if prefs.auto
-        else "<b>выкл</b> — на каждое фото придёт панель, где можно выбрать знак и место"
-    )
-    limit = f"Файл — до {_mb(max_bytes)}" + (
-        " (ограничение Telegram для ботов)." if platform == "tg" else "."
-    )
     return (
         f"{TITLE}\n\n"
-        "Пришли фото — поставлю знак ВИШ. Лучше <b>файлом</b> (📎 → Файл): так мессенджер не сожмёт фото "
-        "и качество сохранится полностью. Можно сразу несколько.\n\n"
-        f"⭐ Базовое размещение: <b>{prefs.base.summary()}</b>\n"
-        f"⚡ Сразу ставить базовое: {auto}\n\n"
-        "Размер знака считается от короткой стороны кадра (стандарт — 17,5%, крупный — 20,6%), отступы "
-        "от краёв одинаковые. Вытянутые фото с телефона можно обрезать до 3:4 или 2:3. Готовое фото "
-        "приходит файлом в том же качестве, что исходник (JPEG — JPEG, PNG — PNG, HEIC — JPEG).\n"
-        f"{limit}"
+        "Кидай фото, можно пачкой, — сразу поставлю <b>стандартный</b> знак: "
+        f"<b>{prefs.base.summary()}</b>.\n"
+        "Хочешь другой знак, место или размер — жми «⚙️ Настроить».\n\n"
+        "Лучше присылать <b>файлом</b> (📎 → Файл): так мессенджер не сожмёт фото. Готовое придёт файлом "
+        "в том же качестве. Вытянутые кадры с телефона бот предложит обрезать до 3:4 или 2:3.\n"
+        f"{_limit(max_bytes, platform)}"
     )
 
 
-def intro_markup(prefs: WmPrefs) -> InlineKeyboardMarkup:
+def intro_markup() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
-    kb.button(
-        text="⚡ Сразу базовое: вкл" if prefs.auto else "⚡ Сразу базовое: выкл", callback_data=WmCb(a="auto")
-    )
-    kb.button(text="⭐ Базовое размещение", callback_data=WmCb(a="base"))
+    kb.button(text="✅ Стандартное", callback_data=WmCb(a="std"), style="success")
+    kb.button(text="⚙️ Настроить", callback_data=WmCb(a="cfg"))
     kb.button(text="🏠 Главное меню", callback_data=MenuCb(section="home"))
     kb.adjust(2, 1)
     return kb.as_markup()
 
 
+def std_text(prefs: WmPrefs) -> str:
+    return f"{TITLE} · <b>✅ Стандартное</b>\n\nКидай фото — на все поставлю: <b>{prefs.base.summary()}</b>."
+
+
+def std_markup() -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    kb.button(text="⚙️ Настроить", callback_data=WmCb(a="cfg"))
+    kb.button(text="⬅️ Назад", callback_data=WmCb(a="intro"))
+    kb.adjust(2)
+    return kb.as_markup()
+
+
+def cfg_text(prefs: WmPrefs) -> str:
+    same = prefs.custom.base_dict() == prefs.base.base_dict()
+    note = " (совпадает со стандартом)" if same else ""
+    return (
+        f"{TITLE} · <b>⚙️ Настроить</b>\n\n"
+        f"Сейчас: <b>{prefs.custom.summary()}</b>{note}.\n"
+        f"Стандарт: {prefs.base.summary()}.\n\n"
+        "Выбери знак, место и размер и жми «Сделать так» — потом кидай пачку фото, все получат эти "
+        "настройки. «⭐ Сделать стандартом» — запомнить их как стандарт."
+    )
+
+
+def cfg_markup(prefs: WmPrefs) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    sizes = _choice_rows(kb, 0, prefs.custom)
+    kb.button(text="⭐ Сделать стандартом", callback_data=WmCb(a="mkstd"))
+    kb.button(text="⬅️ Назад", callback_data=WmCb(a="intro"))
+    kb.button(text="✅ СДЕЛАТЬ ТАК", callback_data=WmCb(a="do"), style="success")
+    kb.adjust(*sizes, 2, 1)
+    return kb.as_markup()
+
+
+def wait_text(prefs: WmPrefs) -> str:
+    return (
+        f"{TITLE} · <b>✅ Сделать так</b>\n\n"
+        f"Кидай фото — на все поставлю: <b>{prefs.custom.summary()}</b>.\n"
+        "Чтобы вернуться к стандарту, открой раздел заново или жми «✅ Стандартное»."
+    )
+
+
+def wait_markup() -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    kb.button(text="⚙️ Изменить", callback_data=WmCb(a="cfg"))
+    kb.button(text="✅ Стандартное", callback_data=WmCb(a="std"))
+    kb.adjust(2)
+    return kb.as_markup()
+
+
 def _choice_rows(kb: InlineKeyboardBuilder, no: int, opts: WmOptions) -> list[int]:
-    """Ряды «знак», «место 3×3», «размер» — общие для панели фото и базового размещения."""
+    """Ряды «знак», «место 3×3», «размер» — общие для панели одного фото и экрана «Настроить»."""
     for key, (label, _file) in MARKS.items():
         mark = "✅ " if key == opts.mark else ""
         kb.button(text=f"{mark}{label}", callback_data=WmCb(a="mk", p=no, v=key))
@@ -134,7 +177,7 @@ def panel_text(photo: WmPhoto, base: WmOptions, intro: str | None = None) -> str
         f"Знак: <b>{MARKS[opts.mark][0]}</b> · место: <b>{_pos(opts.pos)}</b> · размер: <b>{SIZES[opts.size][0].lower()}</b>",
         f"📏 Итог: {width}×{height}, знак {mw}×{mh} px",
         "",
-        f"⭐ Базовое: {base.summary()}",
+        f"⭐ Стандарт: {base.summary()}",
     ]
     body = "\n".join(lines)
     return f"{intro}\n\n{body}" if intro else body
@@ -147,7 +190,7 @@ def _pos(pos: str) -> str:
 def panel_markup(photo: WmPhoto) -> InlineKeyboardMarkup:
     no, opts = photo.no, photo.opts
     kb = InlineKeyboardBuilder()
-    kb.button(text="💧 Базовое размещение", callback_data=WmCb(a="def", p=no), style="success")
+    kb.button(text="✅ Стандартное", callback_data=WmCb(a="def", p=no), style="success")
     sizes = [1, *_choice_rows(kb, no, opts)]
     if is_tall(photo.info.width, photo.info.height):
         for key, (label, _ratio) in CROPS.items():
@@ -163,30 +206,9 @@ def panel_markup(photo: WmPhoto) -> InlineKeyboardMarkup:
             sizes.append(3)
     kb.button(text="👁 Превью", callback_data=WmCb(a="prev", p=no))
     kb.button(text="🎯 Поставить так", callback_data=WmCb(a="go", p=no))
-    kb.button(text="⭐ Сделать базовым", callback_data=WmCb(a="save", p=no))
+    kb.button(text="⭐ Сделать стандартом", callback_data=WmCb(a="save", p=no))
     kb.button(text="🏠 Главное меню", callback_data=MenuCb(section="home"))
     sizes += [2, 2]
-    kb.adjust(*sizes)
-    return kb.as_markup()
-
-
-def base_text(prefs: WmPrefs) -> str:
-    return (
-        f"{TITLE} · <b>⭐ Базовое размещение</b>\n\n"
-        f"Сейчас: <b>{prefs.base.summary()}</b>.\n\n"
-        "Базовое ставится одной кнопкой «💧 Базовое размещение» на панели фото, а в режиме «⚡ Сразу» — "
-        "само, на каждое новое фото. Стандарт команды — белый знак в правом нижнем углу."
-    )
-
-
-def base_markup(prefs: WmPrefs) -> InlineKeyboardMarkup:
-    kb = InlineKeyboardBuilder()
-    sizes = _choice_rows(kb, 0, prefs.base)
-    if prefs.base.base_dict() != WmOptions().base_dict():
-        kb.button(text="↺ Вернуть стандарт", callback_data=WmCb(a="reset"))
-        sizes.append(1)
-    kb.button(text="⬅️ Готово", callback_data=WmCb(a="intro"))
-    sizes.append(1)
     kb.adjust(*sizes)
     return kb.as_markup()
 
@@ -215,7 +237,8 @@ def ask_crop_markup(photo: WmPhoto) -> InlineKeyboardMarkup:
 
 def result_caption(photo: WmPhoto, filename: str, width: int, height: int) -> str:
     crop = "" if photo.opts.crop == "keep" else f" · обрезано {_crop_label(photo)}"
-    return f"💧 {filename} · {width}×{height}\n{photo.opts.summary()}{crop}"
+    warn = "\n⚠️ Мессенджер сжал фото — для полного качества пришли его файлом." if photo.compressed else ""
+    return f"💧 {filename} · {width}×{height}\n{photo.opts.summary()}{crop}{warn}"
 
 
 def result_markup(photo: WmPhoto) -> InlineKeyboardMarkup:
