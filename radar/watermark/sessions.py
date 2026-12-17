@@ -48,8 +48,8 @@ class WmSession:
 
 
 class PhotoStore:
-    def __init__(self, root: Path | None = None) -> None:
-        self.root = root or Path(tempfile.gettempdir()) / "radar-watermark"
+    def __init__(self, root: Path | None = None, *, name: str = "radar-watermark") -> None:
+        self.root = root or Path(tempfile.gettempdir()) / name
         self._sessions: dict[int, WmSession] = {}
         # Наложение на 24 Мп — секунды процессора; на слабом сервере фото обрабатываются по одному.
         self.render_lock = asyncio.Semaphore(1)
@@ -85,6 +85,7 @@ class PhotoStore:
         """Номер для следующего фото и путь, куда его скачать."""
         no = session.next_no
         session.next_no += 1
+        session.workdir.mkdir(parents=True, exist_ok=True)  # папку могли удалить снаружи (очистка /tmp)
         return no, session.workdir / f"src{no:03d}{suffix}"
 
     def add(self, session: WmSession, photo: WmPhoto) -> None:

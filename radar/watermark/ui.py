@@ -213,37 +213,29 @@ def panel_markup(photo: WmPhoto) -> InlineKeyboardMarkup:
     return kb.as_markup()
 
 
-def ask_crop_text(photo: WmPhoto) -> str:
-    info = photo.info
-    portrait = info.height >= info.width
-    move = "выше или ниже" if portrait else "левее или правее"
-    return (
-        f"{TITLE} · фото {photo.no}\n\n"
-        f"{_photo_line(photo)}\n\n"
-        f"Кадр вытянутый: <b>{ratio_label(info.width, info.height)}</b>. Обрезать края до камерного формата?\n"
-        "3:4 — как у камеры телефона, 2:3 — как у фотоаппарата. Рамку потом можно сдвинуть "
-        f"{move}."
-    )
-
-
-def ask_crop_markup(photo: WmPhoto) -> InlineKeyboardMarkup:
-    kb = InlineKeyboardBuilder()
-    kb.button(text="✂️ 3:4", callback_data=WmCb(a="ask", p=photo.no, v="34"))
-    kb.button(text="✂️ 2:3", callback_data=WmCb(a="ask", p=photo.no, v="23"))
-    kb.button(text="Оставить как есть", callback_data=WmCb(a="ask", p=photo.no, v="keep"))
-    kb.adjust(2, 1)
-    return kb.as_markup()
-
-
 def result_caption(photo: WmPhoto, filename: str, width: int, height: int) -> str:
     crop = "" if photo.opts.crop == "keep" else f" · обрезано {_crop_label(photo)}"
+    tall = ""
+    if photo.opts.crop == "keep" and is_tall(photo.info.width, photo.info.height):
+        ratio = ratio_label(photo.info.width, photo.info.height)
+        tall = f"\n↕️ Кадр вытянутый ({ratio}). Можно обрезать кнопкой ниже: 3:4 — как камера телефона, 2:3 — как фотоаппарат."
     warn = "\n⚠️ Мессенджер сжал фото — для полного качества пришли его файлом." if photo.compressed else ""
-    return f"💧 {filename} · {width}×{height}\n{photo.opts.summary()}{crop}{warn}"
+    return f"💧 {filename} · {width}×{height}\n{photo.opts.summary()}{crop}{tall}{warn}"
 
 
 def result_markup(photo: WmPhoto) -> InlineKeyboardMarkup:
+    """Под готовым файлом: у вытянутого кадра — обрезка одной кнопкой, у всех — панель фото."""
     kb = InlineKeyboardBuilder()
+    sizes: list[int] = []
+    if is_tall(photo.info.width, photo.info.height):
+        choices = [("34", "✂️ Обрезать 3:4"), ("23", "✂️ Обрезать 2:3"), ("keep", "↩️ Без обрезки")]
+        shown = [(key, label) for key, label in choices if key != photo.opts.crop]
+        for key, label in shown:
+            kb.button(text=label, callback_data=WmCb(a="ask", p=photo.no, v=key))
+        sizes.append(len(shown))
     kb.button(text=f"✏️ Изменить фото {photo.no}", callback_data=WmCb(a="edit", p=photo.no))
+    sizes.append(1)
+    kb.adjust(*sizes)
     return kb.as_markup()
 
 
