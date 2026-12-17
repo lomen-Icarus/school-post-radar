@@ -22,7 +22,7 @@ log = logging.getLogger(__name__)
 
 USER_COMMANDS = [
     BotCommand(command="start", description="Главное меню"),
-    BotCommand(command="radar", description="Радар школ"),
+    BotCommand(command="radar", description="Победы Абитуриента"),
     BotCommand(command="circle", description="Кружочек из видео"),
     BotCommand(command="watermark", description="Знак ВИШ на фото"),
     BotCommand(command="settings", description="Настройки уведомлений"),
@@ -106,7 +106,7 @@ async def setup_bot_commands(bot: Bot, settings: Settings) -> None:
     try:
         await bot.set_my_short_description("Достижения учеников школ Чувашии из ВК — в Telegram")
         await bot.set_my_description(
-            "Радар школьных достижений: дважды в день просматривает ленты ВК школ Чувашии и присылает посты, "
+            "Победы Абитуриента: дважды в день просматривает ленты ВК школ Чувашии и присылает посты, "
             "где ученики победили, стали призёрами или поступили — чтобы факультет успел поздравить их."
         )
     except Exception as exc:

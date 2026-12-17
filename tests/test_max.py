@@ -58,7 +58,7 @@ class FakeMax:
             self.mid += 1
             return httpx.Response(200, json={"message": {"body": {"mid": f"mid.{self.mid}", "seq": 1}}})
         if url.path == "/me":
-            return httpx.Response(200, json={"user_id": 1, "first_name": "Радар", "username": "radar_bot"})
+            return httpx.Response(200, json={"user_id": 1, "first_name": "Победы", "username": "radar_bot"})
         if url.path == "/updates":
             return httpx.Response(200, json={"updates": [], "marker": params.get("marker")})
         if url.path == "/subscriptions" and request.method == "GET":

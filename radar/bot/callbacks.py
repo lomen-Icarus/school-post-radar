@@ -7,7 +7,7 @@ from aiogram.filters.callback_data import CallbackData
 
 class MenuCb(CallbackData, prefix="m"):
     section: (
-        str  # home (главное меню бота) | main (меню «Радар школ») | t_* (разделы в разработке) | mode | sched | regions | status | help | pause | resume | format | empty | feed | kinds
+        str  # home (главное меню бота) | main (меню «Победы Абитуриента») | t_* (разделы в разработке) | mode | sched | regions | status | help | pause | resume | format | empty | feed | kinds
         # | feed10 | pending (накопленное) | digest_now | history (уже отправленное) | sport (устар., → kinds)
     )
 
