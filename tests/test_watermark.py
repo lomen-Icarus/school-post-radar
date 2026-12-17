@@ -243,23 +243,49 @@ async def test_telegram_edit_single_photo_panel(db, settings, photos, tmp_path, 
     assert "Белый, правый низ" in [m for m in session.requests if isinstance(m, SendDocument)][-1].caption
 
 
-async def test_telegram_tall_photo_asks_crop(db, settings, photos, tmp_path, monkeypatch):
+async def test_telegram_tall_photo_marked_at_once_with_crop_buttons(
+    db, settings, photos, tmp_path, monkeypatch
+):
     dp, bot, session = await _tg(db, settings, photos, tmp_path, monkeypatch)
     user, chat = User(id=12, is_bot=False, first_name="Петя"), Chat(id=12, type="private")
     await dp.feed_update(bot, _doc_update(1, chat, user, "tall", "phone.jpg", 5000))
-    assert "вытянутый" in _texts(session)[-1] and "9:19,5" in _texts(session)[-1]
-    assert not any(isinstance(m, SendDocument) for m in session.requests)
+    docs = [m for m in session.requests if isinstance(m, SendDocument)]
+    assert len(docs) == 1 and "1080×2340" in docs[0].caption and "вытянутый (9:19,5)" in docs[0].caption
+    buttons = [b.text for row in docs[0].reply_markup.inline_keyboard for b in row]
+    assert buttons == ["✂️ Обрезать 3:4", "✂️ Обрезать 2:3", "✏️ Изменить фото 1"]
+
     await dp.feed_update(bot, _callback(2, chat, user, WmCb(a="ask", p=1, v="34").pack()))
     docs = [m for m in session.requests if isinstance(m, SendDocument)]
-    assert len(docs) == 1 and "1080×1440" in docs[0].caption and "до 3:4" in docs[0].caption
-    # Рамку можно сдвинуть из панели фото и поставить заново.
+    assert len(docs) == 2 and "1080×1440" in docs[-1].caption and "до 3:4" in docs[-1].caption
+    buttons = [b.text for row in docs[-1].reply_markup.inline_keyboard for b in row]
+    assert buttons == ["✂️ Обрезать 2:3", "↩️ Без обрезки", "✏️ Изменить фото 1"]
+
+    # Рамку можно сдвинуть из панели фото.
     await dp.feed_update(bot, _callback(3, chat, user, WmCb(a="edit", p=1).pack()))
     await dp.feed_update(bot, _callback(4, chat, user, WmCb(a="sh", p=1, v="-50").pack()))
     assert "выше (50%)" in _texts(session)[-1]
-    await dp.feed_update(bot, _doc_update(5, chat, user, "tall", "phone2.jpg", 5000))
-    await dp.feed_update(bot, _callback(6, chat, user, WmCb(a="ask", p=2, v="keep").pack()))
+
+    # Обычный кадр кнопок обрезки не получает.
+    await dp.feed_update(bot, _doc_update(5, chat, user, "wide", "wide.jpg", 5000))
     docs = [m for m in session.requests if isinstance(m, SendDocument)]
-    assert len(docs) == 2 and "обрезано" not in docs[-1].caption
+    assert [b.text for row in docs[-1].reply_markup.inline_keyboard for b in row] == ["✏️ Изменить фото 2"]
+
+
+def test_telegram_and_max_stores_do_not_wipe_each_other(tmp_path, monkeypatch):
+    monkeypatch.setattr("radar.watermark.sessions.tempfile.gettempdir", lambda: str(tmp_path))
+    from radar.watermark.flow import WatermarkFlow
+
+    tg = WatermarkFlow(None, max_bytes=1, platform="tg")
+    mx = WatermarkFlow(None, max_bytes=1, platform="max")
+    _, path = mx.reserve(1, "a.jpg")
+    path.write_bytes(b"x")
+    tg.reserve(2, "b.jpg")  # первый запуск Telegram-хранилища чистит только свою папку
+    assert path.exists()
+    import shutil
+
+    shutil.rmtree(path.parent)  # папку удалили снаружи — следующее фото всё равно сохранится
+    _, again = mx.reserve(1, "c.jpg")
+    assert again.parent.is_dir()
 
 
 async def test_telegram_compressed_raw_big_and_groups(db, settings, photos, tmp_path, monkeypatch):
