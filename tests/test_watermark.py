@@ -15,7 +15,7 @@ from PIL import Image, ImageCms
 from radar.bot.callbacks import MenuCb, WmCb
 from radar.watermark import engine, prefs
 from radar.watermark.engine import WmOptions, crop_box, is_tall, placement, ratio_label
-from tests.test_bot_dispatch import _callback, _make, _update
+from tests.test_bot_dispatch import _callback, _make
 from tests.test_circle import VideoSession
 from tests.test_max import _bot, _user, client, fake  # noqa: F401
 from tests.test_max import _callback as _max_callback
@@ -187,56 +187,77 @@ async def _tg(db, settings, files, tmp_path, monkeypatch):
     return dp, bot, session
 
 
-async def test_telegram_watermark_manual_and_base(db, settings, photos, tmp_path, monkeypatch):
+async def test_telegram_standard_batch_and_custom(db, settings, photos, tmp_path, monkeypatch):
     dp, bot, session = await _tg(db, settings, photos, tmp_path, monkeypatch)
     user, chat = User(id=11, is_bot=False, first_name="Аня"), Chat(id=11, type="private")
     await dp.feed_update(bot, _callback(1, chat, user, MenuCb(section="t_wmark").pack()))
-    assert "Пришли фото" in _texts(session)[-1] and "до 20 МБ" in _texts(session)[-1]
+    intro = _texts(session)[-1]
+    assert "Кидай фото" in intro and "до 20 МБ" in intro
+    shown = [m for m in session.requests if isinstance(m, SendMessage | EditMessageText)][-1]
+    buttons = [b.text for row in shown.reply_markup.inline_keyboard for b in row]
+    assert buttons[:2] == ["✅ Стандартное", "⚙️ Настроить"]
 
+    # После главного экрана пачка сразу получает стандартный знак, без панелей.
     await dp.feed_update(bot, _doc_update(2, chat, user, "wide", "DSC_0001.JPG", 5000))
-    panel = _texts(session)[-1]
-    assert "фото 1" in panel and "1500×1000 (файл)" in panel and "правый низ" in panel
+    await dp.feed_update(bot, _doc_update(3, chat, user, "wide", "DSC_0002.JPG", 5000))
+    docs = [m for m in session.requests if isinstance(m, SendDocument)]
+    assert [d.document.filename for d in docs] == ["VISH_01_DSC_0001.jpg", "VISH_02_DSC_0002.jpg"]
+    assert all("Белый, правый низ, обычный" in d.caption for d in docs)
 
-    await dp.feed_update(bot, _callback(3, chat, user, WmCb(a="ps", p=1, v="tl").pack()))
-    await dp.feed_update(bot, _callback(4, chat, user, WmCb(a="mk", p=1, v="color").pack()))
-    assert "Цветной" in _texts(session)[-1] and "левый верх" in _texts(session)[-1]
+    # «Настроить» → выбор → «Сделать так» → пачка в своих настройках.
+    await dp.feed_update(bot, _callback(4, chat, user, WmCb(a="cfg").pack()))
+    await dp.feed_update(bot, _callback(5, chat, user, WmCb(a="mk", v="color").pack()))
+    await dp.feed_update(bot, _callback(6, chat, user, WmCb(a="ps", v="tl").pack()))
+    assert "Цветной, левый верх" in _texts(session)[-1]
+    await dp.feed_update(bot, _callback(7, chat, user, WmCb(a="do").pack()))
+    assert "Кидай фото" in _texts(session)[-1]
+    await dp.feed_update(bot, _doc_update(8, chat, user, "wide", "c.jpg", 5000))
+    docs = [m for m in session.requests if isinstance(m, SendDocument)]
+    assert "Цветной, левый верх" in docs[-1].caption
 
-    await dp.feed_update(bot, _callback(5, chat, user, WmCb(a="prev", p=1).pack()))
+    # «Стандартное» снова ставит стандарт; «Сделать стандартом» его меняет.
+    await dp.feed_update(bot, _callback(9, chat, user, WmCb(a="std").pack()))
+    await dp.feed_update(bot, _doc_update(10, chat, user, "wide", "s.jpg", 5000))
+    assert "Белый, правый низ" in [m for m in session.requests if isinstance(m, SendDocument)][-1].caption
+    await dp.feed_update(bot, _callback(11, chat, user, WmCb(a="cfg").pack()))
+    await dp.feed_update(bot, _callback(12, chat, user, WmCb(a="mkstd").pack()))
+    assert (await prefs.load(db, 11)).base.mark == "color"
+    await dp.feed_update(bot, _callback(13, chat, user, MenuCb(section="t_wmark").pack()))
+    await dp.feed_update(bot, _doc_update(14, chat, user, "wide", "n.jpg", 5000))
+    assert "Цветной, левый верх" in [m for m in session.requests if isinstance(m, SendDocument)][-1].caption
+
+
+async def test_telegram_edit_single_photo_panel(db, settings, photos, tmp_path, monkeypatch):
+    dp, bot, session = await _tg(db, settings, photos, tmp_path, monkeypatch)
+    user, chat = User(id=15, is_bot=False, first_name="Аня"), Chat(id=15, type="private")
+    await dp.feed_update(bot, _doc_update(1, chat, user, "wide", "one.jpg", 5000))
+    await dp.feed_update(bot, _callback(2, chat, user, WmCb(a="edit", p=1).pack()))
+    assert "фото 1" in _texts(session)[-1] and "1500×1000 (файл)" in _texts(session)[-1]
+    await dp.feed_update(bot, _callback(3, chat, user, WmCb(a="sz", p=1, v="big").pack()))
+    await dp.feed_update(bot, _callback(4, chat, user, WmCb(a="prev", p=1).pack()))
     assert any(isinstance(m, SendPhoto) for m in session.requests)
-
-    await dp.feed_update(bot, _callback(6, chat, user, WmCb(a="go", p=1).pack()))
+    await dp.feed_update(bot, _callback(5, chat, user, WmCb(a="go", p=1).pack()))
     docs = [m for m in session.requests if isinstance(m, SendDocument)]
-    assert len(docs) == 1 and docs[0].document.filename == "VISH_01_DSC_0001.jpg"
-    assert "Цветной, левый верх" in docs[0].caption
-
-    # «Базовое размещение» возвращает стандарт, «Сделать базовым» сохраняет выбор.
-    await dp.feed_update(bot, _callback(7, chat, user, WmCb(a="def", p=1).pack()))
-    docs = [m for m in session.requests if isinstance(m, SendDocument)]
-    assert "Белый, правый низ" in docs[-1].caption
-    await dp.feed_update(bot, _callback(8, chat, user, WmCb(a="ps", p=1, v="bl").pack()))
-    await dp.feed_update(bot, _callback(9, chat, user, WmCb(a="save", p=1).pack()))
-    assert (await prefs.load(db, 11)).base.pos == "bl"
+    assert len(docs) == 2 and "крупный" in docs[-1].caption
+    await dp.feed_update(bot, _callback(6, chat, user, WmCb(a="def", p=1).pack()))
+    assert "Белый, правый низ" in [m for m in session.requests if isinstance(m, SendDocument)][-1].caption
 
 
-async def test_telegram_tall_photo_asks_crop_and_auto_mode(db, settings, photos, tmp_path, monkeypatch):
+async def test_telegram_tall_photo_asks_crop(db, settings, photos, tmp_path, monkeypatch):
     dp, bot, session = await _tg(db, settings, photos, tmp_path, monkeypatch)
     user, chat = User(id=12, is_bot=False, first_name="Петя"), Chat(id=12, type="private")
     await dp.feed_update(bot, _doc_update(1, chat, user, "tall", "phone.jpg", 5000))
     assert "вытянутый" in _texts(session)[-1] and "9:19,5" in _texts(session)[-1]
+    assert not any(isinstance(m, SendDocument) for m in session.requests)
     await dp.feed_update(bot, _callback(2, chat, user, WmCb(a="ask", p=1, v="34").pack()))
-    assert "до 3:4" in _texts(session)[-1] and "1080×1440" in _texts(session)[-1]
-    await dp.feed_update(bot, _callback(3, chat, user, WmCb(a="sh", p=1, v="-50").pack()))
-    assert "выше (50%)" in _texts(session)[-1]
-
-    await dp.feed_update(bot, _callback(4, chat, user, WmCb(a="auto").pack()))
-    assert (await prefs.load(db, 12)).auto
-    await dp.feed_update(bot, _doc_update(5, chat, user, "wide", "next.jpg", 5000))
     docs = [m for m in session.requests if isinstance(m, SendDocument)]
-    assert len(docs) == 1 and docs[0].document.filename == "VISH_02_next.jpg"
-    # В режиме «сразу» вытянутое фото всё равно сначала спрашивает про обрезку.
-    await dp.feed_update(bot, _doc_update(6, chat, user, "tall", "phone2.jpg", 5000))
-    assert "Обрезать" in _texts(session)[-1]
-    await dp.feed_update(bot, _callback(7, chat, user, WmCb(a="ask", p=3, v="keep").pack()))
+    assert len(docs) == 1 and "1080×1440" in docs[0].caption and "до 3:4" in docs[0].caption
+    # Рамку можно сдвинуть из панели фото и поставить заново.
+    await dp.feed_update(bot, _callback(3, chat, user, WmCb(a="edit", p=1).pack()))
+    await dp.feed_update(bot, _callback(4, chat, user, WmCb(a="sh", p=1, v="-50").pack()))
+    assert "выше (50%)" in _texts(session)[-1]
+    await dp.feed_update(bot, _doc_update(5, chat, user, "tall", "phone2.jpg", 5000))
+    await dp.feed_update(bot, _callback(6, chat, user, WmCb(a="ask", p=2, v="keep").pack()))
     docs = [m for m in session.requests if isinstance(m, SendDocument)]
     assert len(docs) == 2 and "обрезано" not in docs[-1].caption
 
@@ -245,33 +266,34 @@ async def test_telegram_compressed_raw_big_and_groups(db, settings, photos, tmp_
     dp, bot, session = await _tg(db, settings, photos, tmp_path, monkeypatch)
     user, chat = User(id=13, is_bot=False, first_name="Оля"), Chat(id=13, type="private")
     await dp.feed_update(bot, _photo_update(1, chat, user, "wide"))
+    docs = [m for m in session.requests if isinstance(m, SendDocument)]
+    assert "сжал фото" in docs[-1].caption  # сжатое фото обработано, но с предупреждением
+    await dp.feed_update(bot, _callback(2, chat, user, WmCb(a="edit", p=1).pack()))
     assert "сжал фото" in _texts(session)[-1]
-    await dp.feed_update(bot, _doc_update(2, chat, user, "x", "DSC_1.NEF", 5000))
+    await dp.feed_update(bot, _doc_update(3, chat, user, "x", "DSC_1.NEF", 5000))
     assert "RAW" in _texts(session)[-1]
-    await dp.feed_update(bot, _doc_update(3, chat, user, "x", "huge.jpg", 30 * 1024 * 1024))
+    await dp.feed_update(bot, _doc_update(4, chat, user, "x", "huge.jpg", 30 * 1024 * 1024))
     assert "больше 20 МБ" in _texts(session)[-1]
-    await dp.feed_update(bot, _callback(4, chat, user, WmCb(a="go", p=99).pack()))
+    await dp.feed_update(bot, _callback(5, chat, user, WmCb(a="go", p=99).pack()))
     assert session.requests[-1].text == "Фото уже забыто — пришли его ещё раз"
 
     group = Chat(id=-200, type="group", title="Команда")
     before = sum(isinstance(m, GetFile) for m in session.requests)
-    await dp.feed_update(bot, _doc_update(5, group, user, "wide", "g.jpg", 5000))
+    await dp.feed_update(bot, _doc_update(6, group, user, "wide", "g.jpg", 5000))
     assert sum(isinstance(m, GetFile) for m in session.requests) == before
-    await dp.feed_update(bot, _callback(6, group, user, MenuCb(section="t_wmark").pack()))
-    await dp.feed_update(bot, _doc_update(7, group, user, "wide", "g.jpg", 5000))
+    await dp.feed_update(bot, _callback(7, group, user, MenuCb(section="t_wmark").pack()))
+    await dp.feed_update(bot, _doc_update(8, group, user, "wide", "g.jpg", 5000))
     assert sum(isinstance(m, GetFile) for m in session.requests) == before + 1
 
 
-async def test_base_editor_without_photo(db, settings, tmp_path, monkeypatch):
-    dp, bot, session = await _tg(db, settings, {}, tmp_path, monkeypatch)
-    user, chat = User(id=14, is_bot=False, first_name="Аня"), Chat(id=14, type="private")
-    await dp.feed_update(bot, _update(1, chat, user, "/watermark"))
-    await dp.feed_update(bot, _callback(2, chat, user, WmCb(a="base").pack()))
-    await dp.feed_update(bot, _callback(3, chat, user, WmCb(a="sz", v="big").pack()))
-    assert "крупный" in _texts(session)[-1]
-    assert (await prefs.load(db, 14)).base.size == "big"
-    await dp.feed_update(bot, _callback(4, chat, user, WmCb(a="reset").pack()))
-    assert (await prefs.load(db, 14)).base == WmOptions()
+async def test_prefs_roundtrip_and_old_rows(db):
+    await db.execute(
+        "INSERT INTO watermark_settings (chat_id, base, auto, updated_at) VALUES (1, '{\"pos\": \"tl\"}', 1, 'x')"
+    )
+    old = await prefs.load(db, 1)
+    assert old.base.pos == "tl" and old.custom == WmOptions()
+    await prefs.save(db, 2, prefs.WmPrefs(custom=WmOptions(size="big")))
+    assert (await prefs.load(db, 2)).custom.size == "big"
 
 
 # ------------------------------------------------------------------ MAX
@@ -294,7 +316,7 @@ def _max_file_message(uid: int, url: str, name: str) -> dict:
     }
 
 
-async def test_max_watermark_download_panel_and_file_upload(
+async def test_max_watermark_download_and_file_upload(
     db,
     settings,
     fake,  # noqa: F811
@@ -306,24 +328,23 @@ async def test_max_watermark_download_panel_and_file_upload(
     monkeypatch.setattr("radar.watermark.sessions.tempfile.gettempdir", lambda: str(tmp_path))
     bot = _bot(db, settings, client)
     fake.queue("GET", "/files/wide.jpg", httpx.Response(200, content=photos["wide"].read_bytes()))
-    await bot.handle_update(_max_file_message(70, "https://files.max.test/files/wide.jpg", "IMG_1.jpg"))
-    await bot.wait_background(5)
-    download = next(c for c in fake.calls if c["path"] == "/files/wide.jpg")
-    assert download["auth"] is None  # токен бота на хранилище файлов не уходит
-    assert "1500×1000 (файл)" in fake.sent()[-1]["json"]["text"]
-
     fake.queue("POST", "/uploads", httpx.Response(200, json={"url": "https://up.max.test/upload/1"}))
     fake.queue("POST", "/upload/1", httpx.Response(200, json={"token": "file-token"}))
     not_ready = {"code": "attachment.not.ready", "message": "errors.process.attachment.file.not.processed"}
     fake.queue("POST", "/messages", httpx.Response(400, json=not_ready))
     monkeypatch.setattr("radar.maxbot.client.ATTACHMENT_RETRY_DELAYS", (0.0,))
-    await bot.handle_update(_max_callback(70, WmCb(a="def", p=1).pack()))
+    await bot.handle_update(_max_file_message(70, "https://files.max.test/files/wide.jpg", "IMG_1.jpg"))
     await bot.wait_background(5)
+    download = next(c for c in fake.calls if c["path"] == "/files/wide.jpg")
+    assert download["auth"] is None  # токен бота на хранилище файлов не уходит
     sent = fake.sent()[-1]["json"]
     assert sent["attachments"][0] == {"type": "file", "payload": {"token": "file-token"}}
     assert sent["attachments"][1]["type"] == "inline_keyboard"
-    assert "VISH_01_IMG_1.jpg" in sent["text"]
+    assert "VISH_01_IMG_1.jpg" in sent["text"] and "Белый, правый низ" in sent["text"]
     assert next(c for c in fake.calls if c["path"] == "/uploads")["params"] == {"type": "file"}
+
+    await bot.handle_update(_max_callback(70, WmCb(a="cfg").pack()))
+    assert "Настроить" in fake.answers()[-1]["json"]["message"]["text"]
 
 
 def test_image_attachment_parsing():

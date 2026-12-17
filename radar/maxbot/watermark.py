@@ -83,14 +83,13 @@ class MaxWatermark:
             text = self.flow.too_big(self.flow.max_bytes + 1) if exc.code == "too.big" else None
             await self.bot._send(ctx, text or "⚠️ MAX не отдал файл. Пришли его ещё раз.")
             return
-        await self.apply(
-            ctx, await self.flow.add_photo(ctx.sub.chat_id, no, dest, name, compressed=compressed)
-        )
+        step = await self.flow.add_photo(ctx.sub.chat_id, no, dest, name, compressed=compressed)
+        await self.apply(ctx, step, background=False)  # on_image и так идёт фоновой задачей
 
     async def on_callback(self, ctx: Ctx, data: WmCb) -> None:
         await self.apply(ctx, await self.flow.callback(ctx.sub.chat_id, data))
 
-    async def apply(self, ctx: Ctx, step: Step) -> None:
+    async def apply(self, ctx: Ctx, step: Step, *, background: bool = True) -> None:
         if step.screen is not None:
             if step.new or not ctx.callback_id:
                 await self.bot._send(ctx, step.screen.text, step.screen.markup)
@@ -101,7 +100,10 @@ class MaxWatermark:
         elif step.toast:
             await self.bot._toast(ctx, step.toast)
         if step.job is not None:
-            self.spawn(self.run(ctx, step.job))  # рендер — секунды; опрос событий не ждёт
+            if background:
+                self.spawn(self.run(ctx, step.job))  # рендер — секунды; опрос событий не ждёт
+            else:
+                await self.run(ctx, step.job)
 
     async def run(self, ctx: Ctx, job: Job) -> None:
         from radar.maxbot.bot import address

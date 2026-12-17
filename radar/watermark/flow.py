@@ -67,10 +67,17 @@ class WatermarkFlow:
 
     # ------------------------------------------------------------ экраны
     async def intro(self, chat_id: int) -> Screen:
-        session = self.store.get_or_create(chat_id)
+        """Экран раздела. Открыли его — значит, следующие фото получают стандартный знак."""
+        session = self._mode(chat_id, "std")
         session.waiting = True
         p = await prefs.load(self.db, chat_id)
-        return Screen(ui.intro_text(p, self.max_bytes, self.platform), ui.intro_markup(p))
+        return Screen(ui.intro_text(p, self.max_bytes, self.platform), ui.intro_markup())
+
+    def _mode(self, chat_id: int, mode: str) -> WmSession:
+        session = self.store.get_or_create(chat_id)
+        session.mode = mode
+        session.waiting = True
+        return session
 
     def wants_photo(self, chat_id: int, private: bool) -> bool:
         """В личке любое фото — в «Вотермарку»; в группе — только после того, как открыли раздел."""
@@ -105,17 +112,12 @@ class WatermarkFlow:
             _discard(path)
             return Step(Screen(f"⚠️ {exc}. Пришли JPEG, PNG, WEBP или HEIC."), new=True)
         p = await prefs.load(self.db, chat_id)
-        photo = WmPhoto(no=no, path=path, name=name, info=info, compressed=compressed, opts=replace(p.base))
+        chosen = p.custom if session.mode == "custom" else p.base
+        photo = WmPhoto(no=no, path=path, name=name, info=info, compressed=compressed, opts=replace(chosen))
         self.store.add(session, photo)
-        session.waiting = False
         if engine.is_tall(info.width, info.height):
             return Step(Screen(ui.ask_crop_text(photo), ui.ask_crop_markup(photo)), new=True)
-        if p.auto:
-            return Step(job=Job(photo, photo.opts))
-        return Step(
-            self._panel(photo, p.base, "Фото получил. Выбери знак и место или жми «Базовое размещение»."),
-            new=True,
-        )
+        return Step(job=Job(photo, photo.opts))
 
     async def panel(self, chat_id: int, photo: WmPhoto) -> Screen:
         """Панель фото заново (например, под присланным превью)."""
@@ -135,22 +137,24 @@ class WatermarkFlow:
 
         if a == "intro":
             return Step(await self.intro(chat_id))
-        if a == "auto":
-            p.auto = not p.auto
+        if a == "std":
+            self._mode(chat_id, "std")
+            return Step(Screen(ui.std_text(p), ui.std_markup()))
+        if a == "cfg":
+            self._mode(chat_id, "custom")
+            return Step(Screen(ui.cfg_text(p), ui.cfg_markup(p)))
+        if a == "do":
+            self._mode(chat_id, "custom")
+            return Step(Screen(ui.wait_text(p), ui.wait_markup()), toast="Жду фото")
+        if a == "mkstd":
+            p.base = replace(p.custom)
             await prefs.save(self.db, chat_id, p)
-            return Step(
-                await self.intro(chat_id), toast="⚡ Сразу ставлю базовое" if p.auto else "Буду спрашивать"
-            )
-        if a == "base":
-            return Step(Screen(ui.base_text(p), ui.base_markup(p)))
-        if a == "reset":
-            p.base = WmOptions()
-            await prefs.save(self.db, chat_id, p)
-            return Step(Screen(ui.base_text(p), ui.base_markup(p)), toast="Вернул стандарт")
+            return Step(Screen(ui.cfg_text(p), ui.cfg_markup(p)), toast="⭐ Теперь это стандарт")
         if no == 0 and a in ("mk", "ps", "sz"):
-            p.base = _apply_choice(p.base, a, v)
+            self._mode(chat_id, "custom")
+            p.custom = _apply_choice(p.custom, a, v)
             await prefs.save(self.db, chat_id, p)
-            return Step(Screen(ui.base_text(p), ui.base_markup(p)))
+            return Step(Screen(ui.cfg_text(p), ui.cfg_markup(p)))
 
         photo = self._photo(chat_id, no)
         if photo is None:
@@ -164,9 +168,8 @@ class WatermarkFlow:
             photo.opts = replace(photo.opts, shift=max(-100, min(100, shift)))
         elif a == "ask" and v in CROPS:
             photo.opts = replace(photo.opts, crop=v, shift=0)
-            if p.auto:
-                note = Screen(f"{ui.TITLE} · фото {photo.no}: ставлю базовый знак…")
-                return Step(note, job=Job(photo, photo.opts))
+            note = Screen(f"{ui.TITLE} · фото {photo.no}: ставлю знак ({photo.opts.summary()})…")
+            return Step(note, job=Job(photo, photo.opts))
         elif a == "edit":
             return Step(self._panel(photo, p.base), new=True)
         elif a == "prev":
@@ -175,11 +178,13 @@ class WatermarkFlow:
             return Step(toast="Ставлю знак…", job=Job(photo, photo.opts))
         elif a == "def":
             photo.opts = photo.opts.with_base(p.base)
-            return Step(self._panel(photo, p.base), toast="Ставлю базовый знак…", job=Job(photo, photo.opts))
+            return Step(
+                self._panel(photo, p.base), toast="Ставлю стандартный знак…", job=Job(photo, photo.opts)
+            )
         elif a == "save":
             p.base = WmOptions(**photo.opts.base_dict())
             await prefs.save(self.db, chat_id, p)
-            return Step(self._panel(photo, p.base), toast="⭐ Теперь это базовое размещение")
+            return Step(self._panel(photo, p.base), toast="⭐ Теперь это стандарт")
         return Step(self._panel(photo, p.base))
 
     # ------------------------------------------------------------ рендер

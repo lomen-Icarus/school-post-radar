@@ -331,7 +331,7 @@ async def test_max_home_and_soon_buttons(db, settings, fake, client):  # noqa: F
     await bot.handle_update(_max_callback(62, MenuCb(section="t_circle").pack()))
     assert fake.answers()[-1]["json"]["notification"] == texts.CIRCLE_MAX_TOAST
     await bot.handle_update(_max_callback(62, MenuCb(section="t_wmark").pack()))
-    assert "Пришли фото" in fake.answers()[-1]["json"]["message"]["text"]
+    assert "Кидай фото" in fake.answers()[-1]["json"]["message"]["text"]
     await bot.handle_update(_max_callback(62, MenuCb(section="main").pack()))
     assert "Радар школ" in fake.answers()[-1]["json"]["message"]["text"]
     await bot.handle_update(_max_callback(62, MenuCb(section="home").pack()))
