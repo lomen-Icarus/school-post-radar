@@ -47,9 +47,15 @@ def build_classifier(settings: Settings) -> Classifier:
             model=settings.claude_model,
             effort=settings.claude_effort,
             use_fallbacks=settings.claude_fallbacks,
-            api_key=settings.anthropic_api_key,
+            api_key=settings.llm_api_key,
+            base_url=settings.classifier_base_url,
         )
-        log.info("Классификатор: Claude %s (effort=%s)", settings.claude_model, settings.claude_effort)
+        log.info(
+            "Классификатор: Claude %s (effort=%s)%s",
+            settings.claude_model,
+            settings.claude_effort,
+            f" через {llm.endpoint}" if llm.custom_endpoint else "",
+        )
     else:
         log.warning("ANTHROPIC_API_KEY не задан — классификация только по ключевым словам")
     return Classifier(

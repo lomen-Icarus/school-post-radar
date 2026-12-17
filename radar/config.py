@@ -70,6 +70,10 @@ class Settings(BaseSettings):
     )
     claude_fallbacks: bool = Field(default=True, alias="CLASSIFIER_FALLBACKS")
     classifier_concurrency: int = Field(default=3, ge=1, le=10)
+    # Свой адрес API в формате Anthropic (прокси/шлюз, например для тестов). Пусто — api.anthropic.com.
+    classifier_base_url: str = Field(default="", alias="CLASSIFIER_BASE_URL")
+    # Ключ для CLASSIFIER_BASE_URL; пусто — берётся ANTHROPIC_API_KEY.
+    classifier_api_key: str = Field(default="", alias="CLASSIFIER_API_KEY")
 
     # Расписание
     timezone: str = "Europe/Moscow"
@@ -138,7 +142,14 @@ class Settings(BaseSettings):
 
     @property
     def llm_enabled(self) -> bool:
-        return bool(self.anthropic_api_key.strip())
+        return bool(self.anthropic_api_key.strip() or self.classifier_base_url.strip())
+
+    @property
+    def llm_api_key(self) -> str:
+        """Ключ, с которым идём в модель: для своего адреса — CLASSIFIER_API_KEY, если он задан."""
+        if self.classifier_base_url.strip() and self.classifier_api_key.strip():
+            return self.classifier_api_key.strip()
+        return self.anthropic_api_key.strip()
 
     @property
     def vk_enabled(self) -> bool:
