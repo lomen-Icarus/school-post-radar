@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -87,6 +88,9 @@ class Settings(BaseSettings):
     scan_windows: str = "08:00-12:45,17:00-20:45"
     scan_tick_seconds: int = Field(default=300, ge=30, le=3600)
     lookback_hours: int = Field(default=48, ge=1, le=24 * 14)
+    # Перепроверка моделью отложенных постов не берёт посты, опубликованные раньше этой даты
+    # (ГГГГ-ММ-ДД, полночь в TIMEZONE); они помечаются как пропущенные. Пусто — без ограничения.
+    classify_not_before: date | None = None
     monitor_scope: Literal["all", "official"] = "all"
     wall_count: int = Field(default=20, ge=5, le=100)
     min_confidence: float = Field(default=0.6, ge=0.0, le=1.0)
@@ -97,6 +101,13 @@ class Settings(BaseSettings):
     db_path: Path = Path("data/radar.sqlite")
     registry_seed_path: Path = Path("data/registry_seed.sqlite")
     log_level: str = "INFO"
+
+    @field_validator("classify_not_before", mode="before")
+    @classmethod
+    def _empty_date(cls, value: object) -> object:
+        if isinstance(value, str) and (not value.strip() or value.strip().startswith("#")):
+            return None
+        return value
 
     @field_validator("anthropic_api_key", "classifier_base_url", "classifier_api_key", mode="before")
     @classmethod

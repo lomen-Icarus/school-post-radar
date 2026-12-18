@@ -43,6 +43,13 @@ def setup_logging(level: str) -> None:
 def build_classifier(settings: Settings) -> Classifier:
     llm = None
     if settings.llm_enabled:
+        base_url = settings.classifier_base_url.strip()
+        if base_url and not base_url.lower().startswith(("http://", "https://")):
+            # Значение не печатаем: чаще всего сюда по ошибке вставлен ключ.
+            log.error(
+                "CLASSIFIER_BASE_URL не похож на адрес (должен начинаться с http:// или https://). "
+                "Проверьте, не перепутаны ли значения CLASSIFIER_BASE_URL и CLASSIFIER_API_KEY в .env"
+            )
         llm = ClaudeClassifier(
             model=settings.claude_model,
             effort=settings.claude_effort,

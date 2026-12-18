@@ -191,6 +191,45 @@ def env_keys(content: bytes) -> list[tuple[str, str]]:
     return out
 
 
+# Адреса без секретов: их показываем как схема://хост:порт/путь, без логина, пароля и параметров.
+ENV_SHOW_ADDRESS = {"CLASSIFIER_BASE_URL", "ANTHROPIC_BASE_URL"}
+# Ключ печатаем, только если в нём по ошибке оказался адрес (и тогда только хост) — так видно перепутанные строки.
+ENV_SHOW_ADDRESS_IF_URL = {"CLASSIFIER_API_KEY"}
+
+
+def env_address(content: bytes, key: str) -> str | None:
+    """Последнее значение адреса из .env в безопасном виде (как его видит бот), либо None."""
+    value = None
+    for raw in content.decode("utf-8", "replace").splitlines():
+        line = raw.strip()
+        if line.startswith("#") or "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        if k.removeprefix("export ").strip() != key:
+            continue
+        v = v.strip()
+        if v[:1] in ("'", '"'):
+            v = v[1:].split(v[0], 1)[0]
+        elif v.startswith("#"):
+            v = ""
+        else:
+            v = v.split(" #", 1)[0].split("\t#", 1)[0].strip()
+        value = v
+    if not value:
+        return None
+    parts = urllib.parse.urlsplit(value)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        # Это не адрес (например, туда по ошибке вставлен ключ) — само значение не печатаем.
+        return "<не адрес: должно начинаться с http:// или https://>"
+    host = parts.hostname
+    try:
+        if parts.port:
+            host += f":{parts.port}"
+    except ValueError:
+        return "<не адрес: неверный порт>"
+    return f"{parts.scheme}://{host}{parts.path}"
+
+
 def show_env_keys(content: bytes) -> None:
     print("Переменные в .env (значения не показываются):")
     keys = env_keys(content)
@@ -204,6 +243,14 @@ def show_env_keys(content: bytes) -> None:
         if counts[key] > 1:
             note = "  ← действует эта строка" if seen[key] == counts[key] else "  ← повтор ниже перекрывает"
         print(f"  {key:24} = <{state}>{note}")
+    for key in sorted(ENV_SHOW_ADDRESS & counts.keys()):
+        address = env_address(content, key)
+        if address:
+            print(f"  {key} → {address}")
+    for key in sorted(ENV_SHOW_ADDRESS_IF_URL & counts.keys()):
+        address = env_address(content, key)
+        if address and not address.startswith("<"):
+            print(f"  ::warning::{key} похож на адрес ({address}), а не на ключ — строки перепутаны?")
     dups = sorted(k for k, n in counts.items() if n > 1)
     if dups:
         print(f"::warning::В .env повторяются {', '.join(dups)}: бот берёт последнюю строку каждой из них")

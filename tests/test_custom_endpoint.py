@@ -219,3 +219,26 @@ def test_env_keys_hides_values(tmp_path):
         ("EMPTY", "пусто"),
         ("BLANK", "пусто"),
     ]
+
+
+def test_env_address_hides_credentials():
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("ptero", Path(__file__).parents[1] / "deploy" / "ptero.py")
+    ptero = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ptero)
+    text = b"CLASSIFIER_BASE_URL=https://u:secret@proxy.example:8443/api?key=k\nCLASSIFIER_BASE_URL=\n"
+    assert ptero.env_address(text, "CLASSIFIER_BASE_URL") is None
+    text = b"CLASSIFIER_BASE_URL='https://u:secret@proxy.example:8443/api?key=k'\n"
+    assert ptero.env_address(text, "CLASSIFIER_BASE_URL") == "https://proxy.example:8443/api"
+    text = b"CLASSIFIER_BASE_URL=sk-secretvalue\n"
+    shown = ptero.env_address(text, "CLASSIFIER_BASE_URL")
+    assert shown is not None and "secret" not in shown and shown.startswith("<не адрес")
+
+
+def test_build_classifier_warns_when_base_url_is_not_address(settings, caplog):
+    s = settings.model_copy(update={"classifier_base_url": "sk-secretvalue", "classifier_api_key": "k"})
+    build_classifier(s)
+    assert "CLASSIFIER_BASE_URL не похож на адрес" in caplog.text
+    assert "secretvalue" not in caplog.text
