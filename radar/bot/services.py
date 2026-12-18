@@ -32,6 +32,12 @@ from radar.vk.models import parse_post
 FORMAT_SCREEN = "<b>📇 Формат дайджеста</b>\n\nКак присылать найденные достижения?"
 PAGE_SIZE = 5
 REGION_DAYS = 7  # глубина просмотра достижений одной территории
+# Экран «Статус»: строка про обработчик и предупреждение о связи — постоянные тексты.
+# Подробная причина (адрес, HTTP-код) остаётся в логах сервера.
+STATUS_PROCESSOR = "Обработчик: ВИШ AI"
+STATUS_LINK_BROKEN = (
+    "Связь с ВИШ AI повреждена, посты подождут и повторят запрос через 10 минут, исправьте связь"
+)
 
 
 @dataclass
@@ -209,10 +215,9 @@ async def build_status(db: Database, settings: Settings, scanner: Scanner, sub: 
         lines.append(f"Ваш следующий дайджест: {humanize_local(from_iso(sub.next_digest_at), sub.timezone)}")
     else:
         lines.append("Режим: ⚡ сразу")
-    llm = "Claude" if scanner.classifier.llm_enabled else "только ключевые слова"
-    lines.append(f"Классификатор: {escape(llm)}")
+    lines.append(STATUS_PROCESSOR)
     if scanner.classifier.auth_error:
-        lines.append(f"⚠️ {escape(scanner.classifier.auth_error)}")
+        lines.append(f"⚠️ {STATUS_LINK_BROKEN}")
     if scanner.last_error:
         lines.append(f"⚠️ Последняя ошибка: {escape(scanner.last_error[:200])}")
     return "\n".join(lines)
