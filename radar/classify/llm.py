@@ -204,6 +204,8 @@ class ClaudeClassifier:
         self.model = model
         self.effort = effort
         base_url = _normalize_base_url(base_url or "")
+        if urlsplit(base_url).hostname == "api.anthropic.com":
+            base_url = ""  # это и есть адрес по умолчанию, а не свой шлюз
         self.custom_endpoint = bool(base_url)
         self.endpoint = _endpoint_label(base_url) if base_url else "https://api.anthropic.com"
         # Серверные fallbacks есть только у самого Anthropic; шлюзы на бета-заголовок часто отвечают ошибкой.

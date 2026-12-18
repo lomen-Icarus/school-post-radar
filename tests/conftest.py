@@ -25,6 +25,8 @@ def settings(tmp_path: Path) -> Settings:
         REGISTRY_SEED_PATH=str(SEED),
         ANTHROPIC_API_KEY="",
         CLASSIFIER_EFFORT="low",
+        CLASSIFIER_BASE_URL="",
+        CLASSIFIER_API_KEY="",
         ADMIN_IDS="",
         ALLOWED_USER_IDS="",
     )

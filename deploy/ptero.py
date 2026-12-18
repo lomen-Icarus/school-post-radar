@@ -169,6 +169,34 @@ def show_vars(variables: dict[str, dict[str, Any]]) -> None:
         print(f"  {env:18} = {shown}{editable}")
 
 
+def env_keys(content: bytes) -> list[tuple[str, str]]:
+    """Имена переменных из .env и что в них лежит: задано / пусто / комментарий. Сами значения не возвращаются."""
+    out: list[tuple[str, str]] = []
+    for raw in content.decode("utf-8", "replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.removeprefix("export ").strip()
+        value = value.strip()
+        if value.startswith("#"):
+            # python-dotenv отдаст «# …» как значение; бот такие значения считает пустыми.
+            out.append((key, "комментарий вместо значения"))
+            continue
+        if value and value[0] not in "'\"":
+            value = (
+                value.split(" #", 1)[0].split("\t#", 1)[0].strip()
+            )  # как python-dotenv: « #» — комментарий
+        out.append((key, "задано" if value.strip("'\"") else "пусто"))
+    return out
+
+
+def show_env_keys(content: bytes) -> None:
+    print("Переменные в .env (значения не показываются):")
+    for key, state in env_keys(content):
+        print(f"  {key:24} = <{state}>")
+
+
 def inspect(p: Panel) -> dict[str, Any]:
     info = p.info()
     print(f"Сервер: {info.get('name')!r}, node={info.get('node')!r}, image={info.get('docker_image')!r}")
@@ -182,6 +210,8 @@ def inspect(p: Panel) -> dict[str, Any]:
     has = {f["name"] for f in root}
     if "data" in has:
         print(f"Файлы в /data: {names(p.ls('/data'))}")
+    if ".env" in has:
+        show_env_keys(p.read_file("/.env"))
     return {"variables": variables, "root": root}
 
 
