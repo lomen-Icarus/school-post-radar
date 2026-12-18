@@ -191,6 +191,37 @@ def env_keys(content: bytes) -> list[tuple[str, str]]:
     return out
 
 
+# Адреса без секретов: их показываем как схема://хост:порт/путь, без логина, пароля и параметров.
+ENV_SHOW_ADDRESS = {"CLASSIFIER_BASE_URL", "ANTHROPIC_BASE_URL"}
+
+
+def env_address(content: bytes, key: str) -> str | None:
+    """Последнее значение адреса из .env в безопасном виде (как его видит бот), либо None."""
+    value = None
+    for raw in content.decode("utf-8", "replace").splitlines():
+        line = raw.strip()
+        if line.startswith("#") or "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        if k.removeprefix("export ").strip() != key:
+            continue
+        v = v.strip()
+        if v[:1] in ("'", '"'):
+            v = v[1:].split(v[0], 1)[0]
+        elif v.startswith("#"):
+            v = ""
+        else:
+            v = v.split(" #", 1)[0].split("\t#", 1)[0].strip()
+        value = v
+    if not value:
+        return None
+    parts = urllib.parse.urlsplit(value)
+    host = parts.hostname or "?"
+    if parts.port:
+        host += f":{parts.port}"
+    return f"{parts.scheme or '?'}://{host}{parts.path}"
+
+
 def show_env_keys(content: bytes) -> None:
     print("Переменные в .env (значения не показываются):")
     keys = env_keys(content)
@@ -204,6 +235,10 @@ def show_env_keys(content: bytes) -> None:
         if counts[key] > 1:
             note = "  ← действует эта строка" if seen[key] == counts[key] else "  ← повтор ниже перекрывает"
         print(f"  {key:24} = <{state}>{note}")
+    for key in sorted(ENV_SHOW_ADDRESS & counts.keys()):
+        address = env_address(content, key)
+        if address:
+            print(f"  {key} → {address}")
     dups = sorted(k for k, n in counts.items() if n > 1)
     if dups:
         print(f"::warning::В .env повторяются {', '.join(dups)}: бот берёт последнюю строку каждой из них")

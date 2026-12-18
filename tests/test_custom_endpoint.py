@@ -219,3 +219,16 @@ def test_env_keys_hides_values(tmp_path):
         ("EMPTY", "пусто"),
         ("BLANK", "пусто"),
     ]
+
+
+def test_env_address_hides_credentials():
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("ptero", Path(__file__).parents[1] / "deploy" / "ptero.py")
+    ptero = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ptero)
+    text = b"CLASSIFIER_BASE_URL=https://u:secret@proxy.example:8443/api?key=k\nCLASSIFIER_BASE_URL=\n"
+    assert ptero.env_address(text, "CLASSIFIER_BASE_URL") is None
+    text = b"CLASSIFIER_BASE_URL='https://u:secret@proxy.example:8443/api?key=k'\n"
+    assert ptero.env_address(text, "CLASSIFIER_BASE_URL") == "https://proxy.example:8443/api"
