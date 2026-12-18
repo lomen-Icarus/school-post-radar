@@ -169,6 +169,46 @@ def show_vars(variables: dict[str, dict[str, Any]]) -> None:
         print(f"  {env:18} = {shown}{editable}")
 
 
+def env_keys(content: bytes) -> list[tuple[str, str]]:
+    """Имена переменных из .env и что в них лежит: задано / пусто / комментарий. Сами значения не возвращаются."""
+    out: list[tuple[str, str]] = []
+    for raw in content.decode("utf-8", "replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.removeprefix("export ").strip()
+        value = value.strip()
+        if value.startswith("#"):
+            # python-dotenv отдаст «# …» как значение; бот такие значения считает пустыми.
+            out.append((key, "комментарий вместо значения"))
+            continue
+        if value and value[0] not in "'\"":
+            value = (
+                value.split(" #", 1)[0].split("\t#", 1)[0].strip()
+            )  # как python-dotenv: « #» — комментарий
+        out.append((key, "задано" if value.strip("'\"") else "пусто"))
+    return out
+
+
+def show_env_keys(content: bytes) -> None:
+    print("Переменные в .env (значения не показываются):")
+    keys = env_keys(content)
+    counts: dict[str, int] = {}
+    for key, _ in keys:
+        counts[key] = counts.get(key, 0) + 1
+    seen: dict[str, int] = {}
+    for key, state in keys:
+        seen[key] = seen.get(key, 0) + 1
+        note = ""
+        if counts[key] > 1:
+            note = "  ← действует эта строка" if seen[key] == counts[key] else "  ← повтор ниже перекрывает"
+        print(f"  {key:24} = <{state}>{note}")
+    dups = sorted(k for k, n in counts.items() if n > 1)
+    if dups:
+        print(f"::warning::В .env повторяются {', '.join(dups)}: бот берёт последнюю строку каждой из них")
+
+
 def inspect(p: Panel) -> dict[str, Any]:
     info = p.info()
     print(f"Сервер: {info.get('name')!r}, node={info.get('node')!r}, image={info.get('docker_image')!r}")
@@ -182,6 +222,8 @@ def inspect(p: Panel) -> dict[str, Any]:
     has = {f["name"] for f in root}
     if "data" in has:
         print(f"Файлы в /data: {names(p.ls('/data'))}")
+    if ".env" in has:
+        show_env_keys(p.read_file("/.env"))
     return {"variables": variables, "root": root}
 
 

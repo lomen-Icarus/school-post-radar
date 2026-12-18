@@ -142,3 +142,80 @@ def test_without_base_url_nothing_changes(settings):
     assert s.llm_api_key == "sk-ant-x"
     llm = ClaudeClassifier(api_key="sk-ant-x")
     assert not llm.custom_endpoint and llm.endpoint == "https://api.anthropic.com"
+
+
+def test_anthropic_base_url_alias(monkeypatch, tmp_path):
+    """Адрес и ключ под привычными для прокси именами ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN тоже подхватываются."""
+    from radar.config import Settings
+
+    for name in ("CLASSIFIER_BASE_URL", "ANTHROPIC_BASE_URL", "CLASSIFIER_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    env = tmp_path / ".env"
+    env.write_text(
+        "ANTHROPIC_API_KEY=sk-old\nANTHROPIC_BASE_URL=https://proxy.example/v1\nANTHROPIC_AUTH_TOKEN=tok\n"
+    )
+    settings = Settings(_env_file=env)
+    assert settings.classifier_base_url == "https://proxy.example/v1"
+    assert settings.llm_api_key == "tok"
+    llm = ClaudeClassifier(api_key=settings.llm_api_key, base_url=settings.classifier_base_url)
+    assert llm.custom_endpoint and llm.endpoint == "https://proxy.example"
+
+
+def test_classifier_base_url_wins_over_alias(monkeypatch, tmp_path):
+    from radar.config import Settings
+
+    for name in ("CLASSIFIER_BASE_URL", "ANTHROPIC_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    env = tmp_path / ".env"
+    env.write_text("CLASSIFIER_BASE_URL=https://a.example\nANTHROPIC_BASE_URL=https://b.example\n")
+    assert Settings(_env_file=env).classifier_base_url == "https://a.example"
+
+
+def test_comment_instead_of_value_is_empty(monkeypatch, tmp_path):
+    """Строка из .env.example без значения, но с комментарием, не превращается в адрес или ключ."""
+    from radar.config import Settings
+
+    for name in ("CLASSIFIER_BASE_URL", "ANTHROPIC_BASE_URL", "CLASSIFIER_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    env = tmp_path / ".env"
+    env.write_text(
+        "ANTHROPIC_API_KEY=sk-x\n"
+        "CLASSIFIER_BASE_URL=https://proxy.example\n"
+        "CLASSIFIER_API_KEY=                     # ключ для CLASSIFIER_BASE_URL\n"
+    )
+    settings = Settings(_env_file=env)
+    assert settings.classifier_api_key == ""
+    assert settings.llm_api_key == "sk-x"
+
+
+def test_official_address_is_not_custom_endpoint():
+    assert not ClaudeClassifier(api_key="k", base_url="https://api.anthropic.com").custom_endpoint
+
+
+def test_env_keys_hides_values(tmp_path):
+    """Режим inspect показывает только имена из .env и что в них лежит, как это прочтёт бот."""
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("ptero", Path(__file__).parents[1] / "deploy" / "ptero.py")
+    ptero = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ptero)
+    text = (
+        "# комментарий\n"
+        "ANTHROPIC_API_KEY=sk-secret\n"
+        "CLASSIFIER_BASE_URL=                    # свой адрес https://proxy.example\n"
+        "CLASSIFIER_API_KEY='k # not comment'\n"
+        "export VK_ACCESS_TOKEN=vk1 # c\n"
+        'EMPTY=""\n'
+        "BLANK=\n"
+    )
+    keys = ptero.env_keys(text.encode())
+    assert "sk-secret" not in repr(keys)
+    assert keys == [
+        ("ANTHROPIC_API_KEY", "задано"),
+        ("CLASSIFIER_BASE_URL", "комментарий вместо значения"),
+        ("CLASSIFIER_API_KEY", "задано"),
+        ("VK_ACCESS_TOKEN", "задано"),
+        ("EMPTY", "пусто"),
+        ("BLANK", "пусто"),
+    ]

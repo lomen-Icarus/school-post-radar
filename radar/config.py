@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -71,9 +71,16 @@ class Settings(BaseSettings):
     claude_fallbacks: bool = Field(default=True, alias="CLASSIFIER_FALLBACKS")
     classifier_concurrency: int = Field(default=3, ge=1, le=10)
     # Свой адрес API в формате Anthropic (прокси/шлюз, например для тестов). Пусто — api.anthropic.com.
-    classifier_base_url: str = Field(default="", alias="CLASSIFIER_BASE_URL")
-    # Ключ для CLASSIFIER_BASE_URL; пусто — берётся ANTHROPIC_API_KEY.
-    classifier_api_key: str = Field(default="", alias="CLASSIFIER_API_KEY")
+    # ANTHROPIC_BASE_URL принимается тоже: так адрес обычно называют в инструкциях к прокси.
+    classifier_base_url: str = Field(
+        default="",
+        validation_alias=AliasChoices("CLASSIFIER_BASE_URL", "ANTHROPIC_BASE_URL", "classifier_base_url"),
+    )
+    # Ключ для CLASSIFIER_BASE_URL (или ANTHROPIC_AUTH_TOKEN); пусто — берётся ANTHROPIC_API_KEY.
+    classifier_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("CLASSIFIER_API_KEY", "ANTHROPIC_AUTH_TOKEN", "classifier_api_key"),
+    )
 
     # Расписание
     timezone: str = "Europe/Moscow"
@@ -90,6 +97,14 @@ class Settings(BaseSettings):
     db_path: Path = Path("data/radar.sqlite")
     registry_seed_path: Path = Path("data/registry_seed.sqlite")
     log_level: str = "INFO"
+
+    @field_validator("anthropic_api_key", "classifier_base_url", "classifier_api_key", mode="before")
+    @classmethod
+    def _drop_comment_value(cls, value: object) -> object:
+        """`KEY=   # пояснение` (как в .env.example) python-dotenv отдаёт как «# пояснение» — это пустое значение."""
+        if isinstance(value, str) and value.strip().startswith("#"):
+            return ""
+        return value
 
     @field_validator("timezone")
     @classmethod
