@@ -193,6 +193,8 @@ def env_keys(content: bytes) -> list[tuple[str, str]]:
 
 # Адреса без секретов: их показываем как схема://хост:порт/путь, без логина, пароля и параметров.
 ENV_SHOW_ADDRESS = {"CLASSIFIER_BASE_URL", "ANTHROPIC_BASE_URL"}
+# Ключ печатаем, только если в нём по ошибке оказался адрес (и тогда только хост) — так видно перепутанные строки.
+ENV_SHOW_ADDRESS_IF_URL = {"CLASSIFIER_API_KEY"}
 
 
 def env_address(content: bytes, key: str) -> str | None:
@@ -216,10 +218,16 @@ def env_address(content: bytes, key: str) -> str | None:
     if not value:
         return None
     parts = urllib.parse.urlsplit(value)
-    host = parts.hostname or "?"
-    if parts.port:
-        host += f":{parts.port}"
-    return f"{parts.scheme or '?'}://{host}{parts.path}"
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        # Это не адрес (например, туда по ошибке вставлен ключ) — само значение не печатаем.
+        return "<не адрес: должно начинаться с http:// или https://>"
+    host = parts.hostname
+    try:
+        if parts.port:
+            host += f":{parts.port}"
+    except ValueError:
+        return "<не адрес: неверный порт>"
+    return f"{parts.scheme}://{host}{parts.path}"
 
 
 def show_env_keys(content: bytes) -> None:
@@ -239,6 +247,10 @@ def show_env_keys(content: bytes) -> None:
         address = env_address(content, key)
         if address:
             print(f"  {key} → {address}")
+    for key in sorted(ENV_SHOW_ADDRESS_IF_URL & counts.keys()):
+        address = env_address(content, key)
+        if address and not address.startswith("<"):
+            print(f"  ::warning::{key} похож на адрес ({address}), а не на ключ — строки перепутаны?")
     dups = sorted(k for k, n in counts.items() if n > 1)
     if dups:
         print(f"::warning::В .env повторяются {', '.join(dups)}: бот берёт последнюю строку каждой из них")
