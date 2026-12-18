@@ -193,8 +193,20 @@ def env_keys(content: bytes) -> list[tuple[str, str]]:
 
 def show_env_keys(content: bytes) -> None:
     print("Переменные в .env (значения не показываются):")
-    for key, state in env_keys(content):
-        print(f"  {key:24} = <{state}>")
+    keys = env_keys(content)
+    counts: dict[str, int] = {}
+    for key, _ in keys:
+        counts[key] = counts.get(key, 0) + 1
+    seen: dict[str, int] = {}
+    for key, state in keys:
+        seen[key] = seen.get(key, 0) + 1
+        note = ""
+        if counts[key] > 1:
+            note = "  ← действует эта строка" if seen[key] == counts[key] else "  ← повтор ниже перекрывает"
+        print(f"  {key:24} = <{state}>{note}")
+    dups = sorted(k for k, n in counts.items() if n > 1)
+    if dups:
+        print(f"::warning::В .env повторяются {', '.join(dups)}: бот берёт последнюю строку каждой из них")
 
 
 def inspect(p: Panel) -> dict[str, Any]:
