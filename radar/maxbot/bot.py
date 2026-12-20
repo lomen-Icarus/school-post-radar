@@ -190,6 +190,7 @@ class MaxBot:
             name,
             self.settings.default_digest_times,
             self.settings.timezone,
+            self.settings.default_mode,
         )
         return await services.init_new_subscriber(self.db, sub, created), created
 
@@ -578,8 +579,8 @@ class MaxBot:
         elif isinstance(data, ModeCb):
             if data.value == "digest":
                 sub = await services.reschedule(db, sub.chat_id, mode="digest")
-            elif data.value == "instant":
-                await repo.update_subscriber(db, sub.chat_id, mode="instant")
+            elif data.value in ("instant", "box"):
+                await repo.update_subscriber(db, sub.chat_id, mode=data.value)
                 sub = await services.refreshed(db, sub)
             await self._show(ctx, services.mode_screen(sub), "Режим сохранён")
         elif isinstance(data, SchedCb):

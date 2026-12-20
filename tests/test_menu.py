@@ -32,11 +32,11 @@ async def test_main_menu_settings_on_top_actions_below(db, settings):
     sub = await _sub(db)
     screen = await services.main_screen(db, sub, settings=settings)
     rows = [[b.text for b in row] for row in screen.markup.inline_keyboard]
-    assert rows[0] == ["📦 Режим: дайджест", "🕐 Расписание"]
+    assert rows[0] == ["📦 Режим: коробка", "🕐 Расписание"]
     assert rows[1] == ["🗺 Территории 23/23", "📇 Формат"]
     assert rows[2] == ["🏷 Типы постов 7/7", "📊 Статус"]
     assert rows[3] == ["⏸ Пауза", "❓ Помощь"]
-    assert rows[4] == ["📤 Прислать накопленное (1)"]
+    assert rows[4] == ["📦 Открыть коробку (1)"]
     assert rows[5] == ["🗂 Уже отправленное"]
     assert "Типы постов: все" in screen.text
     to_max_attachments(screen.markup)  # укладывается в ограничения MAX
@@ -267,7 +267,7 @@ async def test_max_menu_flows(db, settings, fake, client):  # noqa: F811
     bot = _bot(db, settings, client)
     await bot.handle_update(_max_message(61, "/radar"))
     main = fake.sent()[-1]["json"]
-    assert "Прислать накопленное (1)" in str(main["attachments"])
+    assert "Открыть коробку (1)" in str(main["attachments"])
     await bot.handle_update(_max_callback(61, MenuCb(section="kinds").pack()))
     assert "Типы постов" in fake.answers()[-1]["json"]["message"]["text"]
     await bot.handle_update(_max_callback(61, MenuCb(section="history").pack()))

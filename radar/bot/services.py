@@ -212,7 +212,9 @@ async def build_status(db: Database, settings: Settings, scanner: Scanner, sub: 
         f"Достижений за {settings.lookback_hours} ч: {found} · ещё не отправлено вам: {len(pending_for_me)}"
     )
     lines.append("")
-    if sub.mode == "digest":
+    if sub.is_box:
+        lines.append("Режим: 📦 коробка — без уведомлений, забирайте накопленное кнопкой «Открыть коробку»")
+    elif sub.mode == "digest":
         lines.append(f"Ваш следующий дайджест: {humanize_local(from_iso(sub.next_digest_at), sub.timezone)}")
     else:
         lines.append("Режим: ⚡ сразу")
@@ -363,7 +365,8 @@ async def stats_text(db: Database, settings: Settings) -> str:
     )
     lines = [
         "<b>📈 Статистика</b>",
-        f"Подписчиков: {subs.get('total', 0)} (активных {subs.get('active', 0)}, режим «сразу» {subs.get('instant', 0)};"
+        f"Подписчиков: {subs.get('total', 0)} (активных {subs.get('active', 0)}, режим «сразу» {subs.get('instant', 0)},"
+        f" «коробка» {subs.get('box', 0)};"
         f" Telegram {subs.get('telegram', 0)}, MAX {subs.get('max', 0)})",
         f"Сообществ: {cstats['total']} · без id {cstats['unresolved']} · не найдено {cstats['failed']} · дубликатов {cstats['duplicates']}",
         f"Постов сохранено: {posts} · классифицировано {classified} · через модель {llm_calls}",

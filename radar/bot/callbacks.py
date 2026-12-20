@@ -13,7 +13,7 @@ class MenuCb(CallbackData, prefix="m"):
 
 
 class ModeCb(CallbackData, prefix="mode"):
-    value: str  # digest | instant
+    value: str  # box | digest | instant
 
 
 class SchedCb(CallbackData, prefix="sc"):

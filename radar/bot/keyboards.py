@@ -16,7 +16,15 @@ from radar.bot.callbacks import (
     RegionPostsCb,
     SchedCb,
 )
-from radar.bot.texts import FORMAT_LABELS, KIND_LABELS, RADAR_LABEL, TOOLS, soon_button
+from radar.bot.texts import (
+    FORMAT_LABELS,
+    KIND_LABELS,
+    MODE_BUTTONS,
+    MODE_LABELS,
+    RADAR_LABEL,
+    TOOLS,
+    soon_button,
+)
 from radar.classify.hints import BY_CODE, REASONS
 from radar.db.repo import RegionState, Subscriber
 from radar.registry.municipalities import BY_ID
@@ -38,8 +46,7 @@ def main_menu(
     """Меню «Победы Абитуриента» (section «main»): сверху — настройки по две в ряд, ниже — накопленное и уже
     отправленное, в самом низу — возврат в главное меню бота."""
     kb = InlineKeyboardBuilder()
-    mode_label = "⚡ Режим: сразу" if sub.mode == "instant" else "📦 Режим: дайджест"
-    kb.button(text=mode_label, callback_data=MenuCb(section="mode"))
+    kb.button(text=MODE_BUTTONS.get(sub.mode, MODE_BUTTONS["digest"]), callback_data=MenuCb(section="mode"))
     kb.button(text="🕐 Расписание", callback_data=MenuCb(section="sched"))
     kb.button(text=f"🗺 Территории {enabled_regions}/{total_regions}", callback_data=MenuCb(section="regions"))
     kb.button(text="📇 Формат", callback_data=MenuCb(section="format"))
@@ -52,9 +59,8 @@ def main_menu(
         kb.button(text="▶️ Возобновить", callback_data=MenuCb(section="resume"), style="success")
     kb.button(text="❓ Помощь", callback_data=MenuCb(section="help"))
     count = f" ({pending})" if pending else ""
-    kb.button(
-        text=f"📤 Прислать накопленное{count}", callback_data=MenuCb(section="pending"), style="primary"
-    )
+    pending_label = "📦 Открыть коробку" if sub.is_box else "📤 Прислать накопленное"
+    kb.button(text=f"{pending_label}{count}", callback_data=MenuCb(section="pending"), style="primary")
     kb.button(text="🗂 Уже отправленное", callback_data=MenuCb(section="history"))
     kb.button(text="🏠 Главное меню", callback_data=MenuCb(section="home"))
     kb.adjust(2, 2, 2, 2, 1, 1, 1)
@@ -188,7 +194,7 @@ def back_row(kb: InlineKeyboardBuilder, section: str = "main") -> None:
 
 def mode_menu(sub: Subscriber) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
-    for value, label in (("digest", "📦 Дайджест по расписанию"), ("instant", "⚡ Сразу, как найдём")):
+    for value, label in MODE_LABELS.items():
         mark = "✅ " if sub.mode == value else ""
         kb.button(
             text=f"{mark}{label}",

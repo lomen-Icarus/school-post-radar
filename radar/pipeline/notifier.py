@@ -344,7 +344,10 @@ def _int_or_none(mid: int | str | None) -> int | None:
 
 
 def window_hours(settings: Settings, sub: repo.Subscriber) -> int:
-    """Глубина выборки: не меньше LOOKBACK_HOURS, а для редких дайджестов — весь интервал с запасом."""
+    """Глубина выборки: не меньше LOOKBACK_HOURS, для «коробки» — BOX_LOOKBACK_HOURS (её открывают когда
+    удобно), а для редких дайджестов — весь интервал с запасом."""
+    if sub.is_box:
+        return max(settings.lookback_hours, settings.box_lookback_hours)
     if sub.mode == "digest" and sub.interval_days > 1:
         return max(settings.lookback_hours, sub.interval_days * 24 + 12)
     return settings.lookback_hours

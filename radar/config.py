@@ -95,6 +95,12 @@ class Settings(BaseSettings):
     wall_count: int = Field(default=20, ge=5, le=100)
     min_confidence: float = Field(default=0.6, ge=0.0, le=1.0)
     default_digest_times: str = "13:00,21:00"
+    # Режим доставки новых подписчиков: box — «коробка» без уведомлений, digest — по расписанию,
+    # instant — сразу. На уже зарегистрированных не влияет.
+    default_mode: Literal["box", "digest", "instant"] = "box"
+    # Сколько хранится накопленное в «коробке» (часы): её открывают когда удобно, поэтому окно шире
+    # LOOKBACK_HOURS. Берётся большее из двух.
+    box_lookback_hours: int = Field(default=24 * 7, ge=1, le=24 * 30)
     catchup_max_per_tick: int = Field(default=60, ge=1, le=500)
 
     # Хранилище
