@@ -242,3 +242,23 @@ def test_build_classifier_warns_when_base_url_is_not_address(settings, caplog):
     build_classifier(s)
     assert "CLASSIFIER_BASE_URL не похож на адрес" in caplog.text
     assert "secretvalue" not in caplog.text
+
+
+def test_swapped_base_url_and_key_are_fixed(monkeypatch, tmp_path, caplog):
+    """В адресе ключ, а в ключе адрес (частая ошибка в .env) — бот меняет их местами и пишет об этом."""
+    from radar.config import Settings
+
+    for name in ("CLASSIFIER_BASE_URL", "ANTHROPIC_BASE_URL", "CLASSIFIER_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    env = tmp_path / ".env"
+    env.write_text(
+        "ANTHROPIC_API_KEY=sk-old\n"
+        "CLASSIFIER_BASE_URL=sk-proxysecret                    # свой адрес\n"
+        "CLASSIFIER_API_KEY=https://api.proxyapi.ru/anthropic\n"
+    )
+    settings = Settings(_env_file=env)
+    assert settings.classifier_base_url == "https://api.proxyapi.ru/anthropic"
+    assert settings.llm_api_key == "sk-proxysecret"
+    llm = build_classifier(settings)._llm
+    assert llm.custom_endpoint and llm.endpoint == "https://api.proxyapi.ru/anthropic"
+    assert "перепутаны" in caplog.text and "proxysecret" not in caplog.text

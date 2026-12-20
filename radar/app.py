@@ -43,6 +43,11 @@ def setup_logging(level: str) -> None:
 def build_classifier(settings: Settings) -> Classifier:
     llm = None
     if settings.llm_enabled:
+        if settings.classifier_values_swapped:
+            log.warning(
+                "В .env перепутаны CLASSIFIER_BASE_URL и CLASSIFIER_API_KEY (в адресе ключ, в ключе адрес) — "
+                "бот поменял их местами сам; поправьте .env, когда будет удобно"
+            )
         base_url = settings.classifier_base_url.strip()
         if base_url and not base_url.lower().startswith(("http://", "https://")):
             # Значение не печатаем: чаще всего сюда по ошибке вставлен ключ.

@@ -78,6 +78,8 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("CLASSIFIER_BASE_URL", "ANTHROPIC_BASE_URL", "classifier_base_url"),
     )
     # Ключ для CLASSIFIER_BASE_URL (или ANTHROPIC_AUTH_TOKEN); пусто — берётся ANTHROPIC_API_KEY.
+    # True, если CLASSIFIER_BASE_URL и CLASSIFIER_API_KEY были перепутаны и бот поменял их местами.
+    classifier_values_swapped: bool = Field(default=False, exclude=True)
     classifier_api_key: str = Field(
         default="",
         validation_alias=AliasChoices("CLASSIFIER_API_KEY", "ANTHROPIC_AUTH_TOKEN", "classifier_api_key"),
@@ -124,6 +126,16 @@ class Settings(BaseSettings):
 
         ZoneInfo(value)  # бросит исключение, если зона неизвестна
         return value
+
+    @model_validator(mode="after")
+    def _fix_swapped_classifier_values(self) -> Settings:
+        """Адрес и ключ своего эндпоинта перепутаны местами (в адресе ключ, в ключе адрес) — меняем обратно."""
+        url, key = self.classifier_base_url.strip(), self.classifier_api_key.strip()
+        is_addr = lambda v: v.lower().startswith(("http://", "https://"))  # noqa: E731
+        if url and key and not is_addr(url) and is_addr(key):
+            self.classifier_base_url, self.classifier_api_key = key, url
+            self.classifier_values_swapped = True
+        return self
 
     @model_validator(mode="after")
     def _check_max_webhook(self) -> Settings:
