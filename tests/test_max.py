@@ -276,8 +276,14 @@ async def test_feedback_button_updates_card_and_hides_post(db, settings, fake, c
     await bot.handle_update(_callback(3, f"fb:reject:{cid}"))
     answer = fake.answers()[-1]["json"]
     assert "Победа" in answer["message"]["text"]
-    assert answer["message"]["attachments"][0]["payload"]["buttons"][1][0]["payload"] == f"fb:undo:{cid}"
+    rows = answer["message"]["attachments"][0]["payload"]["buttons"]
+    assert rows[1][0]["payload"] == f"fb:why_ann:{cid}"  # после «🙈» — выбор причины
+    assert rows[-1][0]["payload"] == f"fb:undo:{cid}"
     assert (await repo.get_candidate(db, cid)).review_status == "rejected"
+    await bot.handle_update(_callback(3, f"fb:why_oth:{cid}"))
+    rows = fake.answers()[-1]["json"]["message"]["attachments"][0]["payload"]["buttons"]
+    assert rows[1][0]["text"] == "🙈 Причина: 🏫 Чужая школа"
+    assert (await repo.get_candidate(db, cid)).reject_reason == "oth"
 
 
 async def test_access_restriction_and_admin_commands(db, tmp_path, fake, client):

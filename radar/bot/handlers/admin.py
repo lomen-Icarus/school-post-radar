@@ -99,4 +99,9 @@ def build_router(settings: Settings) -> Router:
             await services.check_text(parts[1] if len(parts) > 1 else "", classifier, scanner)
         )
 
+    @router.message(Command("hints"))
+    async def cmd_hints(message: Message, db: Database, classifier: Classifier) -> None:
+        """Пересобрать и показать поправки ВИШ AI по причинам «🙈 Не достижение»."""
+        await message.answer(await services.hints_text(db, classifier))
+
     return router
