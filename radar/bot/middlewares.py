@@ -68,6 +68,7 @@ class SubscriberMiddleware(BaseMiddleware):
             display_name,
             self.settings.default_digest_times,
             self.settings.timezone,
+            self.settings.default_mode,
         )
         if created:
             from radar.bot.services import init_new_subscriber

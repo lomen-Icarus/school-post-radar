@@ -37,13 +37,13 @@ def build_router() -> Router:
     async def cb_mode_set(
         query: CallbackQuery, callback_data: ModeCb, db: Database, subscriber: repo.Subscriber
     ) -> None:
-        if callback_data.value not in ("digest", "instant"):
+        if callback_data.value not in repo.MODES:
             await query.answer()
             return
         if callback_data.value == "digest":
             sub = await _reschedule(db, subscriber.chat_id, mode="digest")
         else:
-            await repo.update_subscriber(db, subscriber.chat_id, mode="instant")
+            await repo.update_subscriber(db, subscriber.chat_id, mode=callback_data.value)
             sub = await repo.get_subscriber(db, subscriber.chat_id) or subscriber
         await edit_or_send(query, texts.mode_screen(sub), keyboards.mode_menu(sub))
         await query.answer("Режим сохранён")
