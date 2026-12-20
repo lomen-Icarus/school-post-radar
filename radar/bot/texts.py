@@ -8,7 +8,13 @@ from radar.config import Settings
 from radar.db.repo import Subscriber
 from radar.utils.timeutil import from_iso, humanize_local
 
-MODE_LABELS = {"digest": "📦 Дайджест по расписанию", "instant": "⚡ Сразу, как найдём"}
+# Порядок важен: так режимы идут в меню выбора (сверху — режим по умолчанию).
+MODE_LABELS = {
+    "box": "📦 Коробка, без уведомлений",
+    "digest": "🕐 Дайджест по расписанию",
+    "instant": "⚡ Сразу, как найдём",
+}
+MODE_BUTTONS = {"box": "📦 Режим: коробка", "digest": "🕐 Режим: дайджест", "instant": "⚡ Режим: сразу"}
 FORMAT_LABELS = {"cards": "📇 Карточки", "list": "📋 Список", "links": "🔗 Школа: ссылка"}
 KIND_LABELS = {
     "olympiad": "🧠 Олимпиада",
@@ -75,11 +81,17 @@ def welcome(first_name: str | None, created: bool, sub: Subscriber) -> str:
         "успел поздравить их под постом.\n\n"
     )
     if created:
-        times = escape(sub.digest_times.replace(",", ", "))
-        intro += (
-            f"По умолчанию: дайджест в <b>{times}</b> ({escape(_tz_label(sub.timezone))}), "
-            "все 23 территории включены.\n\n"
-        )
+        if sub.is_box:
+            how = (
+                "режим «коробка»: найденное копится без уведомлений, а забираете его сами кнопкой "
+                "«📦 Открыть коробку», когда удобно"
+            )
+        elif sub.mode == "instant":
+            how = "каждое достижение приходит сразу, как найдём"
+        else:
+            times = escape(sub.digest_times.replace(",", ", "))
+            how = f"дайджест в <b>{times}</b> ({escape(_tz_label(sub.timezone))})"
+        intro += f"По умолчанию: {how}; все 23 территории включены.\n\n"
     return intro + "Всё делается кнопками, ничего вводить не нужно."
 
 
@@ -94,7 +106,8 @@ def help_text(settings: Settings, communities_total: int) -> str:
         f"{communities_total} сообществ школ ({scope}), чтобы нагрузка была ровной.\n"
         f"• Новые посты за последние {settings.lookback_hours} ч проверяются на «достижение ученика» "
         "(ключевые слова + модель Claude).\n"
-        "• Найденное приходит пачкой в выбранное время или сразу — как настроите.\n\n"
+        "• Найденное копится в «коробке» без уведомлений (по умолчанию), приходит пачкой в выбранное "
+        "время или сразу — как настроите.\n\n"
         "<b>Команды</b>\n"
         "/start или /menu — главное меню\n"
         "/radar или /settings — Победы Абитуриента: настройки и кнопки\n"
@@ -107,7 +120,7 @@ def help_text(settings: Settings, communities_total: int) -> str:
         "/pause и /resume — пауза и возобновление\n"
         "/tz Europe/Moscow — часовой пояс расписания\n\n"
         "<b>Кнопки внизу меню</b>\n"
-        "📤 <b>Прислать накопленное</b> — всё новое по вашим настройкам, первые 5 или своя подборка "
+        "📤 <b>Прислать накопленное</b> (в режиме «коробка» — 📦 <b>Открыть коробку</b>) — всё новое по вашим настройкам, первые 5 или своя подборка "
         "(тип, период, формат, территории, порядок и сколько за раз).\n"
         "🗂 <b>Уже отправленное</b> — та же подборка по тому, что уже приходило; на дайджесты не влияет.\n\n"
         "В каждой карточке есть кнопки «Не достижение» и «Поздравили» — так вы отмечаете обработанное, "
@@ -129,6 +142,7 @@ def settings_overview(sub: Subscriber, enabled_regions: int, total_regions: int)
     times = escape(sub.digest_times.replace(",", ", "))
     interval = "каждый день" if sub.interval_days == 1 else f"раз в {sub.interval_days} дн."
     nxt = humanize_local(from_iso(sub.next_digest_at), sub.timezone) if sub.mode == "digest" else "—"
+    # Расписание остаётся сохранённым и в других режимах: оно снова заработает при возврате к дайджесту.
     state = "▶️ активен" if sub.is_active else "⏸ на паузе"
     return (
         f"<b>{RADAR_LABEL} · ⚙️ Настройки</b>\n\n"
@@ -147,7 +161,9 @@ def settings_overview(sub: Subscriber, enabled_regions: int, total_regions: int)
 def mode_screen(sub: Subscriber) -> str:
     return (
         "<b>🔔 Режим доставки</b>\n\n"
-        "📦 <b>Дайджест</b> — всё найденное приходит пачкой в назначенное время.\n"
+        "📦 <b>Коробка</b> — бот ничего не присылает сам и не беспокоит уведомлениями. Найденное копится "
+        "(до 7 дней), а вы открываете коробку кнопкой «📦 Открыть коробку», когда удобно.\n"
+        "🕐 <b>Дайджест</b> — всё найденное приходит пачкой в назначенное время.\n"
         "⚡ <b>Сразу</b> — каждое достижение приходит отдельной карточкой, как только бот его нашёл "
         "(в часы сканирования).\n\n"
         f"Сейчас: {MODE_LABELS.get(sub.mode, sub.mode)}"

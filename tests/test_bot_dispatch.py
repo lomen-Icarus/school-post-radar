@@ -117,7 +117,8 @@ async def test_private_start_creates_subscriber_and_menu(db, tmp_path):
     sub = await repo.get_subscriber(db, 5)
     assert sub is not None and sub.username == "olya" and sub.next_digest_at is not None
     texts = session.sent_texts()
-    assert texts and "медиа-бот команды" in texts[0] and "13:00, 21:00" in texts[0]
+    assert texts and "медиа-бот команды" in texts[0] and "режим «коробка»" in texts[0]
+    assert sub.mode == "box"  # по умолчанию — без уведомлений
 
 
 async def test_group_chat_becomes_subscriber(db, tmp_path):
@@ -200,3 +201,19 @@ async def test_reclassify_command_for_admin_only(db, tmp_path):
     admin = User(id=111, is_bot=False, first_name="Админ")
     await dp.feed_update(bot, _update(2, Chat(id=111, type="private"), admin, "/reclassify"))
     assert any("ANTHROPIC_API_KEY не задан" in t for t in session.sent_texts())
+
+
+async def test_mode_buttons_switch_box_and_back(db, tmp_path):
+    settings = Settings(bot_token="1:test", DB_PATH=str(tmp_path / "x.sqlite"))
+    dp, bot, _session = await _make(db, settings)
+    user = User(id=9, is_bot=False, first_name="Ия")
+    chat = Chat(id=9, type="private")
+    await dp.feed_update(bot, _update(1, chat, user, "/start"))
+    assert (await repo.get_subscriber(db, 9)).mode == "box"
+    await dp.feed_update(bot, _callback(2, chat, user, "mode:digest"))
+    sub = await repo.get_subscriber(db, 9)
+    assert sub.mode == "digest" and sub.next_digest_at is not None
+    await dp.feed_update(bot, _callback(3, chat, user, "mode:box"))
+    assert (await repo.get_subscriber(db, 9)).mode == "box"
+    await dp.feed_update(bot, _callback(4, chat, user, "mode:bogus"))
+    assert (await repo.get_subscriber(db, 9)).mode == "box"
