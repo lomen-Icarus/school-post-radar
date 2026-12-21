@@ -17,7 +17,7 @@ from aiogram.types import InlineKeyboardMarkup
 
 from radar.bot import formatting, keyboards, picker, texts
 from radar.bot.callbacks import PickCb
-from radar.classify import hints
+from radar.classify import grades, hints
 from radar.classify.service import Classifier
 from radar.config import Settings
 from radar.db import repo
@@ -138,6 +138,30 @@ async def toggle_kind(db: Database, sub: repo.Subscriber, value: str) -> tuple[r
     return await refreshed(db, sub), toast
 
 
+def grades_screen(sub: repo.Subscriber) -> Screen:
+    return Screen(texts.grades_screen(sub), keyboards.grades_menu(sub))
+
+
+async def toggle_grade(db: Database, sub: repo.Subscriber, value: str) -> tuple[repo.Subscriber, str]:
+    """Фильтр «Классы»: value — номер класса для переключения, «all» — включить все."""
+    if value == "all":
+        excluded: set[int] = set()
+        toast = "Все классы включены"
+    elif value.isdigit() and int(value) in grades.ALL_GRADES:
+        grade = int(value)
+        excluded = set(sub.excluded_grades)
+        if grade in excluded:
+            excluded.discard(grade)
+            toast = f"Включено: {grade} класс"
+        else:
+            excluded.add(grade)
+            toast = f"Отключено: {grade} класс"
+    else:
+        return sub, "Кнопка устарела"
+    await repo.update_subscriber(db, sub.chat_id, excluded_grades=grades.format_excluded(excluded))
+    return await refreshed(db, sub), toast
+
+
 async def start_pick(db: Database, settings: Settings, sub: repo.Subscriber, flow: str) -> Screen:
     return await pick_screen(db, settings, sub, await picker.default_pick(db, sub, flow))
 
@@ -184,7 +208,9 @@ async def build_status(db: Database, settings: Settings, scanner: Scanner, sub: 
     found = await repo.count_candidates_since(db, since, settings.min_confidence)
     pending = await repo.list_pending_for_chat(db, sub.chat_id, since, settings.min_confidence, limit=500)
     enabled = await repo.enabled_region_ids(db, sub.profile_id)
-    pending_for_me = filter_for_subscriber(pending, enabled, excluded_kinds=sub.excluded_kinds)
+    pending_for_me = filter_for_subscriber(
+        pending, enabled, excluded_kinds=sub.excluded_kinds, excluded_grades=sub.excluded_grades
+    )
 
     lines = ["<b>📊 Статус</b>", ""]
     active = schedule.active_window(now_utc(), scanner.windows, tz(settings.timezone))
@@ -280,6 +306,8 @@ async def region_posts_screen(
     items = await repo.list_recent_for_municipality(db, municipality_id, since, settings.min_confidence)
     if sub.excluded_kinds:
         items = [c for c in items if picker.candidate_kind(c) not in sub.excluded_kinds]
+    if sub.excluded_grades:
+        items = [c for c in items if picker.grades_ok(c, sub.excluded_grades)]
     page = max(0, page)
     chunk = items[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
     title = f"<b>📍 {escape(region.name)}</b> · за {REGION_DAYS} дн.: {len(items)}"

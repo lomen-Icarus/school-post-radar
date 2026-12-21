@@ -12,6 +12,7 @@ from html import escape
 from radar.bot.callbacks import PickCb
 from radar.bot.formatting import municipality_label
 from radar.bot.texts import FORMAT_LABELS, KIND_LABELS
+from radar.classify import grades
 from radar.config import Settings
 from radar.db import repo
 from radar.db.connection import Database
@@ -64,6 +65,16 @@ def mask_regions(mask: int) -> set[str]:
 
 def candidate_kind(c: repo.Candidate) -> str:
     return c.kind if c.kind in KIND_LABELS else "other"
+
+
+def candidate_text(c: repo.Candidate) -> str:
+    """Всё, где может быть указан класс: заголовок, пересказ, ученики и сам текст поста."""
+    return "\n".join(x for x in (c.headline, c.summary, *c.students, c.text) if x)
+
+
+def grades_ok(c: repo.Candidate, excluded: frozenset[int] | set[int]) -> bool:
+    """Фильтр «Классы»: пост без класса проходит; с классами — если хоть один из них включён."""
+    return grades.passes(candidate_text(c), excluded)
 
 
 # ------------------------------------------------------------ подборка
@@ -123,6 +134,8 @@ async def fetch(db: Database, settings: Settings, sub: repo.Subscriber, pick: Pi
         )
     kinds, regions = mask_kinds(pick.k), mask_regions(pick.r)
     items = [c for c in raw if matches(c, kinds, regions, pick.r == ALL_REGIONS)]
+    if sub.excluded_grades:  # классы — из настроек подписчика (в кнопке подборки для них нет места)
+        items = [c for c in items if grades_ok(c, sub.excluded_grades)]
     return sort_items(items, pick.s)
 
 

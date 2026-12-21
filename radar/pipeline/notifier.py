@@ -358,7 +358,9 @@ async def pending_for(db: Database, settings: Settings, sub: repo.Subscriber) ->
     since = now_utc() - timedelta(hours=window_hours(settings, sub))
     items = await repo.list_pending_for_chat(db, sub.chat_id, since, settings.min_confidence)
     enabled = await repo.enabled_region_ids(db, sub.profile_id)
-    return filter_for_subscriber(items, enabled, excluded_kinds=sub.excluded_kinds)
+    return filter_for_subscriber(
+        items, enabled, excluded_kinds=sub.excluded_kinds, excluded_grades=sub.excluded_grades
+    )
 
 
 def filter_for_subscriber(
@@ -366,11 +368,14 @@ def filter_for_subscriber(
     enabled_regions: set[str],
     *,
     excluded_kinds: frozenset[str] | set[str] = frozenset(),
+    excluded_grades: frozenset[int] | set[int] = frozenset(),
 ) -> list[repo.Candidate]:
-    """Территории подписчика (пост без территории показываем всем) и без отключённых типов постов."""
+    """Территории подписчика (пост без территории показываем всем), без отключённых типов постов и классов."""
     out: list[repo.Candidate] = []
     for c in items:
         if excluded_kinds and picker.candidate_kind(c) in excluded_kinds:
+            continue
+        if excluded_grades and not picker.grades_ok(c, excluded_grades):
             continue
         if not c.municipality_ids or any(m in enabled_regions for m in c.municipality_ids):
             out.append(c)

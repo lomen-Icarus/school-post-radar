@@ -8,7 +8,7 @@ from aiogram.filters.callback_data import CallbackData
 class MenuCb(CallbackData, prefix="m"):
     section: (
         str  # home (главное меню бота) | main (меню «Победы Абитуриента») | t_* (разделы в разработке) | mode | sched | regions | status | help | pause | resume | format | empty | feed | kinds
-        # | feed10 | pending (накопленное) | digest_now | history (уже отправленное) | sport (устар., → kinds)
+        # | feed10 | grades (классы) | pending (накопленное) | digest_now | history (уже отправленное) | sport (устар., → kinds)
     )
 
 
@@ -48,6 +48,12 @@ class RegionPostsCb(CallbackData, prefix="rp"):
 
 class KindCb(CallbackData, prefix="kd"):
     """Настройка «Типы постов»: value — kind для переключения, «all» — включить все."""
+
+    value: str
+
+
+class GradeCb(CallbackData, prefix="gr"):
+    """Фильтр «Классы» в «Типах постов»: value — номер класса 1–11 для переключения, «all» — включить все."""
 
     value: str
 

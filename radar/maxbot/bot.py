@@ -21,6 +21,7 @@ from radar.bot import formatting, keyboards, services, texts
 from radar.bot.callbacks import (
     FeedbackCb,
     FormatCb,
+    GradeCb,
     KindCb,
     MenuCb,
     ModeCb,
@@ -80,6 +81,7 @@ _CALLBACKS: dict[str, type[CallbackData]] = {
     "fb": FeedbackCb,
     "noop": NoopCb,
     "kd": KindCb,
+    "gr": GradeCb,
     "pk": PickCb,
     "wm": WmCb,
 }
@@ -561,6 +563,8 @@ class MaxBot:
                 self.spawn(self.notifier.deliver_batch(sub, size))
             elif section in ("kinds", "sport"):
                 await self._show(ctx, services.kinds_screen(sub))
+            elif section == "grades":
+                await self._show(ctx, services.grades_screen(sub))
             elif section == "pending":
                 await self._show(ctx, await services.pending_screen(db, self.settings, sub))
             elif section == "digest_now":
@@ -608,6 +612,9 @@ class MaxBot:
         elif isinstance(data, KindCb):
             sub, toast = await services.toggle_kind(db, sub, data.value)
             await self._show(ctx, services.kinds_screen(sub), toast)
+        elif isinstance(data, GradeCb):
+            sub, toast = await services.toggle_grade(db, sub, data.value)
+            await self._show(ctx, services.grades_screen(sub), toast)
         elif isinstance(data, PickCb):
             if data.v == "go":
                 if not data.k or not data.r:
