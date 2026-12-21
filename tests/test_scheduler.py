@@ -13,7 +13,7 @@ async def test_scheduler_builds_and_runs_jobs(db, settings):
     scheduler.start()
     try:
         ids = {j.id for j in scheduler.get_jobs()}
-        assert ids == {"scan_tick", "digests", "retry_unclassified", "maintenance"}
+        assert ids == {"scan_tick", "digests", "retry_unclassified", "feedback_hints", "maintenance"}
         # запускаем тик вручную через планировщик: без VK-токена он не падает
         job = scheduler.get_job("scan_tick")
         job.modify(next_run_time=None)

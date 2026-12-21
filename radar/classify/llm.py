@@ -212,6 +212,8 @@ class ClaudeClassifier:
         self._use_fallbacks = use_fallbacks and _supports_fallbacks(model) and not self.custom_endpoint
         # Шлюз, не понявший output_config, переводим на «JSON по инструкции» (см. _create).
         self._plain_json = False
+        # Поправки редакции из причин «🙈 Не достижение» (radar.classify.hints); обновляются раз в неделю.
+        self.hints = ""
         if self.custom_endpoint:
             # Шлюзы ждут ключ кто в x-api-key, кто в Authorization: Bearer — отправляем в обоих.
             # Шлюзу без ключа всё равно нужен непустой заголовок, иначе SDK не отправит запрос.
@@ -234,6 +236,16 @@ class ClaudeClassifier:
         where = f" ({municipality})" if municipality else ""
         return f'Школа: {school}{where}\n\nТекст поста:\n"""\n{text.strip()[:6000]}\n"""'
 
+    def _system_blocks(self) -> list[dict[str, Any]]:
+        """Основная инструкция и поправки редакции — отдельными блоками: смена поправок раз в неделю
+        не сбрасывает кеш основной инструкции."""
+        blocks: list[dict[str, Any]] = [
+            {"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}
+        ]
+        if self.hints:
+            blocks.append({"type": "text", "text": self.hints, "cache_control": {"type": "ephemeral"}})
+        return blocks
+
     def build_request(
         self, text: str, school_names: list[str], municipality: str | None = None
     ) -> dict[str, Any]:
@@ -243,7 +255,7 @@ class ClaudeClassifier:
         return {
             "model": self.model,
             "max_tokens": MAX_TOKENS,
-            "system": [{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
+            "system": self._system_blocks(),
             "messages": [
                 {"role": "user", "content": self._build_user_message(text, school_names, municipality)}
             ],
@@ -312,7 +324,8 @@ class ClaudeClassifier:
 def _plain_request(kwargs: dict[str, Any]) -> dict[str, Any]:
     """Запрос без output_config и cache_control — то, что понимает почти любой шлюз формата Anthropic."""
     plain = {k: v for k, v in kwargs.items() if k != "output_config"}
-    plain["system"] = SYSTEM_PROMPT + PLAIN_JSON_INSTRUCTION
+    hints = "".join("\n\n" + b["text"] for b in kwargs.get("system", [])[1:])
+    plain["system"] = SYSTEM_PROMPT + hints + PLAIN_JSON_INSTRUCTION
     return plain
 
 

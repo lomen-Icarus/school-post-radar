@@ -17,12 +17,12 @@ from aiogram.types import InlineKeyboardMarkup
 
 from radar.bot import formatting, keyboards, picker, texts
 from radar.bot.callbacks import PickCb
-from radar.classify import grades
+from radar.classify import grades, hints
 from radar.classify.service import Classifier
 from radar.config import Settings
 from radar.db import repo
 from radar.db.connection import Database
-from radar.pipeline import schedule
+from radar.pipeline import feedback_hints, schedule
 from radar.pipeline.notifier import filter_for_subscriber, pending_for, window_hours
 from radar.pipeline.scanner import Scanner
 from radar.registry.municipalities import BY_ID
@@ -326,20 +326,53 @@ async def apply_feedback(
     db: Database, candidate: repo.Candidate, action: str, user_id: int | None
 ) -> tuple[InlineKeyboardMarkup, str]:
     """Отметка под карточкой: возвращает новую клавиатуру карточки и текст всплывающего уведомления."""
+    cid, url = candidate.candidate_id, candidate.url
     if action == "reject":
-        await repo.set_candidate_review(db, candidate.candidate_id, "rejected", user_id)
+        await repo.set_candidate_review(db, cid, "rejected", user_id)
         return (
-            keyboards.card_keyboard(candidate.candidate_id, candidate.url, rejected=True),
-            "Отмечено как «не достижение» — больше никому не покажем",
+            keyboards.card_keyboard(
+                cid, url, rejected=True, reason=candidate.reject_reason, choose_reason=True
+            ),
+            "Скрыто для всех. Почему не достижение? Причина научит ВИШ AI",
+        )
+    if action.startswith("why_"):
+        reason = hints.BY_CODE.get(action.removeprefix("why_"))
+        if reason is None:
+            return keyboards.card_keyboard(
+                cid, url, rejected=True, reason=candidate.reject_reason
+            ), "Неизвестная причина"
+        await repo.set_reject_reason(db, cid, reason.code, user_id)
+        return (
+            keyboards.card_keyboard(cid, url, rejected=True, reason=reason.code),
+            f"Причина «{reason.label}» учтена — ВИШ AI получит её в еженедельных поправках",
         )
     if action == "done":
-        await repo.set_candidate_review(db, candidate.candidate_id, "done", user_id)
+        await repo.set_candidate_review(db, cid, "done", user_id)
+        return keyboards.card_keyboard(cid, url, done=True), "Отлично! Отмечено как поздравленное"
+    await repo.set_candidate_review(db, cid, "pending", user_id)
+    return keyboards.card_keyboard(cid, url), "Возвращено"
+
+
+async def hints_text(db: Database, classifier: Classifier) -> str:
+    """/hints: пересобрать поправки ВИШ AI по причинам «🙈» и показать их."""
+    rows = await feedback_hints.load_rejections(db)
+    text = await feedback_hints.refresh_hints(db, classifier)
+    counts = hints.reason_counts(rows)
+    head = (
+        f"<b>🧠 Поправки ВИШ AI</b>\nПричины «🙈 Не достижение» за {hints.WINDOW_DAYS} дн.: "
+        f"{escape(hints.summary_line(counts))}"
+    )
+    if not text:
         return (
-            keyboards.card_keyboard(candidate.candidate_id, candidate.url, done=True),
-            "Отлично! Отмечено как поздравленное",
+            head + f"\n\nПоправок пока нет: правило появляется, когда причину выбрали хотя бы "
+            f"{hints.MIN_COUNT} раза. Обновляются автоматически по понедельникам и при запуске."
         )
-    await repo.set_candidate_review(db, candidate.candidate_id, "pending", user_id)
-    return keyboards.card_keyboard(candidate.candidate_id, candidate.url), "Возвращено"
+    note = (
+        ""
+        if classifier.llm_enabled
+        else "\n\n⚠️ Модель не подключена — поправки применятся, когда она появится."
+    )
+    return head + "\n\n" + escape(text) + note
 
 
 # --------------------------------------------------------- админские команды
@@ -366,6 +399,8 @@ async def stats_text(db: Database, settings: Settings) -> str:
         f"Сообществ: {cstats['total']} · без id {cstats['unresolved']} · не найдено {cstats['failed']} · дубликатов {cstats['duplicates']}",
         f"Постов сохранено: {posts} · классифицировано {classified} · через модель {llm_calls}",
         f"Кандидатов: {cands} · отклонено {rejected} · поздравлено {done} · доставок {deliveries}",
+        f"Причины «🙈» за {hints.WINDOW_DAYS} дн.: "
+        + escape(hints.summary_line(hints.reason_counts(await feedback_hints.load_rejections(db)))),
     ]
     if errors:
         lines.append("")
