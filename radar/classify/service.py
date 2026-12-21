@@ -55,6 +55,15 @@ class Classifier:
         )
 
     @property
+    def hints(self) -> str:
+        return self._llm.hints if self._llm else ""
+
+    def set_hints(self, text: str) -> None:
+        """Поправки редакции к инструкции модели (без модели их некуда применить)."""
+        if self._llm is not None:
+            self._llm.hints = text
+
+    @property
     def llm_enabled(self) -> bool:
         return self._llm is not None
 

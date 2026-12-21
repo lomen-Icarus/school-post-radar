@@ -69,7 +69,7 @@ USER_COMMANDS = [
     ("resume", "Возобновить уведомления"),
     ("help", "Помощь"),
 ]
-ADMIN_COMMANDS = {"scan_now", "reclassify", "resolve", "stats", "check"}
+ADMIN_COMMANDS = {"scan_now", "reclassify", "resolve", "stats", "check", "hints"}
 _CALLBACKS: dict[str, type[CallbackData]] = {
     "m": MenuCb,
     "mode": ModeCb,
@@ -425,6 +425,8 @@ class MaxBot:
             await self._send(ctx, await services.stats_text(self.db, self.settings))
         elif name == "resolve":
             await self._send(ctx, await services.resolve_text(self.db, self.settings, self.scanner))
+        elif name == "hints":
+            await self._send(ctx, await services.hints_text(self.db, self.classifier))
         elif name == "check":
             await self._send(ctx, await services.check_text(arg, self.classifier, self.scanner))
         elif name == "reclassify":

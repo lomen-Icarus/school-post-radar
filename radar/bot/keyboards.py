@@ -25,6 +25,7 @@ from radar.bot.texts import (
     TOOLS,
     soon_button,
 )
+from radar.classify.hints import BY_CODE, REASONS
 from radar.db.repo import RegionState, Subscriber
 from radar.registry.municipalities import BY_ID
 
@@ -299,11 +300,35 @@ def help_menu() -> InlineKeyboardMarkup:
 
 
 def card_keyboard(
-    candidate_id: int, url: str, done: bool = False, rejected: bool = False
+    candidate_id: int,
+    url: str,
+    done: bool = False,
+    rejected: bool = False,
+    reason: str | None = None,
+    choose_reason: bool = False,
 ) -> InlineKeyboardMarkup:
+    """Кнопки карточки. После «🙈 Не достижение» — выбор причины (она учит ВИШ AI), затем «↩️ Вернуть»."""
     kb = InlineKeyboardBuilder()
     kb.row(InlineKeyboardButton(text="🔗 Открыть пост", url=url))
     if rejected:
+        known = BY_CODE.get(reason or "")
+        if known is None or choose_reason:
+            buttons = [
+                InlineKeyboardButton(
+                    text=("• " if r.code == reason else "") + r.button,
+                    callback_data=FeedbackCb(action=f"why_{r.code}", cid=candidate_id).pack(),
+                )
+                for r in REASONS
+            ]
+            for i in range(0, len(buttons), 2):
+                kb.row(*buttons[i : i + 2])
+        else:
+            kb.row(
+                InlineKeyboardButton(
+                    text=f"🙈 Причина: {known.button}",
+                    callback_data=FeedbackCb(action="reject", cid=candidate_id).pack(),
+                )
+            )
         kb.row(
             InlineKeyboardButton(
                 text="↩️ Вернуть", callback_data=FeedbackCb(action="undo", cid=candidate_id).pack()

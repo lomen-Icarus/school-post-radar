@@ -761,6 +761,7 @@ class Candidate:
     text: str = ""
     is_repost: bool = False
     attachments: list[str] = field(default_factory=list)
+    reject_reason: str | None = None
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> Candidate:
@@ -796,6 +797,7 @@ class Candidate:
             text=row.get("text") or "",
             is_repost=bool(row.get("is_repost") or 0),
             attachments=_list(row.get("attachments")),
+            reject_reason=row.get("reject_reason") or None,
         )
 
 
@@ -955,11 +957,35 @@ async def record_delivery(
 
 
 async def set_candidate_review(db: Database, candidate_id: int, status: str, reviewed_by: int | None) -> None:
+    """Отметка под карточкой. Причина «не достижения» сохраняется, только пока пост отклонён."""
     await db.execute(
-        "UPDATE achievement_candidates SET review_status = ?, reviewed_at = ?, reviewed_by = ? WHERE candidate_id = ?",
-        (status, to_iso(now_utc()), reviewed_by, candidate_id),
+        "UPDATE achievement_candidates SET review_status = ?, reviewed_at = ?, reviewed_by = ?, "
+        "reject_reason = CASE WHEN ? = 'rejected' THEN reject_reason END WHERE candidate_id = ?",
+        (status, to_iso(now_utc()), reviewed_by, status, candidate_id),
     )
     await db.commit()
+
+
+async def set_reject_reason(db: Database, candidate_id: int, reason: str, reviewed_by: int | None) -> None:
+    """Причина «🙈 Не достижение». Заодно отклоняет пост, если отметку успели снять в другом чате."""
+    await db.execute(
+        "UPDATE achievement_candidates SET review_status = 'rejected', reject_reason = ?, reviewed_at = ?, "
+        "reviewed_by = ? WHERE candidate_id = ?",
+        (reason, to_iso(now_utc()), reviewed_by, candidate_id),
+    )
+    await db.commit()
+
+
+async def list_rejections(db: Database, since: datetime) -> list[tuple[str, str]]:
+    """(причина, текст поста) для отклонённых с причиной с момента `since`, от новых к старым."""
+    rows = await db.fetchall(
+        "SELECT a.reject_reason, COALESCE(p.text, '') AS text FROM achievement_candidates a "
+        "JOIN posts p ON p.owner_id = a.owner_id AND p.post_id = a.post_id "
+        "WHERE a.review_status = 'rejected' AND a.reject_reason IS NOT NULL AND a.reviewed_at >= ? "
+        "ORDER BY a.reviewed_at DESC",
+        (to_iso(since),),
+    )
+    return [(str(r["reject_reason"]), str(r["text"])) for r in rows]
 
 
 async def count_candidates_since(db: Database, since: datetime, min_confidence: float) -> int:
