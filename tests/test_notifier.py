@@ -3,7 +3,7 @@ from datetime import timedelta
 from radar.bot import formatting
 from radar.config import Settings
 from radar.db import repo
-from radar.pipeline.notifier import Notifier
+from radar.pipeline.notifier import Notifier, pending_for
 from radar.utils.timeutil import from_iso, now_utc, to_iso
 
 
@@ -101,7 +101,7 @@ async def test_digest_reschedules_even_if_send_fails(db, settings: Settings):
             raise RuntimeError("network down")
 
     notifier = Notifier(BrokenBot(), db, settings)  # type: ignore[arg-type]
-    sub, _ = await repo.upsert_subscriber(db, 3, None, None, "13:00", "Europe/Moscow")
+    sub, _ = await repo.upsert_subscriber(db, 3, None, None, "13:00", "Europe/Moscow", "digest")
     await repo.update_subscriber(db, 3, next_digest_at="2000-01-01T00:00:00+00:00")
     await _candidate(db, -9, 1, ["ru21-mo-kanash"])
     total = await notifier.dispatch_due_digests()
@@ -141,3 +141,45 @@ async def test_card_escapes_html(db, settings: Settings):
     assert "<script>" not in text and "&lt;script&gt;" in text
     assert "Канашский" in text and "Школа №1" in text
     assert (now_utc() - timedelta(minutes=1)) < now_utc()
+
+
+async def test_box_mode_never_pushes_but_keeps_posts(db, settings: Settings):
+    """«Коробка» (режим по умолчанию): ни дайджестов, ни мгновенных карточек — только по кнопке."""
+    bot = FakeBot()
+    notifier = Notifier(bot, db, settings)  # type: ignore[arg-type]
+    sub, _ = await repo.upsert_subscriber(db, 7, None, None, "13:00", "Europe/Moscow")
+    assert sub.mode == "box" and sub.is_box
+    await repo.update_subscriber(db, 7, next_digest_at="2000-01-01T00:00:00+00:00")
+    cid = await _candidate(db, -11, 1, ["ru21-mo-kanash"])
+    assert await notifier.dispatch_due_digests() == 0
+    assert await notifier.deliver_instant([cid]) == 0
+    assert bot.sent == []
+    # Накопленное лежит в коробке неделю, а не LOOKBACK_HOURS (48 ч).
+    old = to_iso(now_utc() - timedelta(days=5))
+    await db.execute("UPDATE achievement_candidates SET created_at = ? WHERE candidate_id = ?", (old, cid))
+    await db.commit()
+    sub = await repo.get_subscriber(db, 7)
+    assert [c.candidate_id for c in await pending_for(db, settings, sub)] == [cid]
+    # Открыли коробку — пришло.
+    assert await notifier.deliver_digest(sub, manual=True) == 1
+    assert "Победа" in bot.sent[-1][1]
+
+
+async def test_mode_switch_box_digest_instant(db, settings: Settings):
+    await repo.upsert_subscriber(db, 8, None, None, "13:00", "Europe/Moscow")
+    await repo.update_subscriber(db, 8, mode="instant")
+    assert (await repo.get_subscriber(db, 8)).mode == "instant"
+    assert [s.chat_id for s in await repo.list_active_subscribers(db, mode="instant")] == [8]
+    await repo.update_subscriber(db, 8, mode="box")
+    assert (await repo.get_subscriber(db, 8)).mode == "box"
+    assert await repo.list_active_subscribers(db, mode="instant") == []
+    assert [s.chat_id for s in await repo.list_active_subscribers(db, mode="box")] == [8]
+    await repo.update_subscriber(db, 8, mode="digest")
+    assert (await repo.get_subscriber(db, 8)).mode == "digest"
+    counts = await repo.count_subscribers(db)
+    assert counts["box"] == 0 and counts["instant"] == 0
+    # Явный режим по умолчанию (DEFAULT_MODE) тоже работает, в т.ч. для MAX.
+    sub, _ = await repo.upsert_platform_subscriber(
+        db, "max", 99, "dialog", None, None, "13:00", "Europe/Moscow", "digest"
+    )
+    assert sub.mode == "digest"

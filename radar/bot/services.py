@@ -17,11 +17,12 @@ from aiogram.types import InlineKeyboardMarkup
 
 from radar.bot import formatting, keyboards, picker, texts
 from radar.bot.callbacks import PickCb
+from radar.classify import grades, hints
 from radar.classify.service import Classifier
 from radar.config import Settings
 from radar.db import repo
 from radar.db.connection import Database
-from radar.pipeline import schedule
+from radar.pipeline import feedback_hints, schedule
 from radar.pipeline.notifier import filter_for_subscriber, pending_for, window_hours
 from radar.pipeline.scanner import Scanner
 from radar.registry.municipalities import BY_ID
@@ -32,6 +33,12 @@ from radar.vk.models import parse_post
 FORMAT_SCREEN = "<b>📇 Формат дайджеста</b>\n\nКак присылать найденные достижения?"
 PAGE_SIZE = 5
 REGION_DAYS = 7  # глубина просмотра достижений одной территории
+# Экран «Статус»: строка про обработчик и предупреждение о связи — постоянные тексты.
+# Подробная причина (адрес, HTTP-код) остаётся в логах сервера.
+STATUS_PROCESSOR = "Обработчик: ВИШ AI"
+STATUS_LINK_BROKEN = (
+    "Связь с ВИШ AI повреждена, посты подождут и повторят запрос через 10 минут, исправьте связь"
+)
 
 
 @dataclass
@@ -82,14 +89,14 @@ def valid_timezone(raw: str) -> bool:
 
 # -------------------------------------------------------------------- экраны
 def home_screen(intro: str | None = None, *, platform: str = "telegram") -> Screen:
-    """Главное меню бота: «Радар школ» и остальные разделы (в MAX у части из них своя дата запуска)."""
+    """Главное меню бота: «Победы Абитуриента» и остальные разделы (в MAX у части из них своя дата запуска)."""
     return Screen(texts.home_text(intro, platform), keyboards.home_menu(platform))
 
 
 async def main_screen(
     db: Database, sub: repo.Subscriber, intro: str | None = None, settings: Settings | None = None
 ) -> Screen:
-    """Экран «Радар школ» (настройки и действия). С settings на кнопке «Прислать накопленное» показывается число постов."""
+    """Экран «Победы Абитуриента» (настройки и действия). С settings на кнопке «Прислать накопленное» показывается число постов."""
     regions = await repo.list_regions(db, sub.profile_id)
     enabled = sum(1 for r in regions if r.enabled)
     body = texts.settings_overview(sub, enabled, len(regions))
@@ -128,6 +135,30 @@ async def toggle_kind(db: Database, sub: repo.Subscriber, value: str) -> tuple[r
         return sub, "Кнопка устарела"
     ordered = ",".join(k for k in texts.KIND_LABELS if k in excluded)
     await repo.update_subscriber(db, sub.chat_id, excluded_kinds=ordered)
+    return await refreshed(db, sub), toast
+
+
+def grades_screen(sub: repo.Subscriber) -> Screen:
+    return Screen(texts.grades_screen(sub), keyboards.grades_menu(sub))
+
+
+async def toggle_grade(db: Database, sub: repo.Subscriber, value: str) -> tuple[repo.Subscriber, str]:
+    """Фильтр «Классы»: value — номер класса для переключения, «all» — включить все."""
+    if value == "all":
+        excluded: set[int] = set()
+        toast = "Все классы включены"
+    elif value.isdigit() and int(value) in grades.ALL_GRADES:
+        grade = int(value)
+        excluded = set(sub.excluded_grades)
+        if grade in excluded:
+            excluded.discard(grade)
+            toast = f"Включено: {grade} класс"
+        else:
+            excluded.add(grade)
+            toast = f"Отключено: {grade} класс"
+    else:
+        return sub, "Кнопка устарела"
+    await repo.update_subscriber(db, sub.chat_id, excluded_grades=grades.format_excluded(excluded))
     return await refreshed(db, sub), toast
 
 
@@ -177,7 +208,9 @@ async def build_status(db: Database, settings: Settings, scanner: Scanner, sub: 
     found = await repo.count_candidates_since(db, since, settings.min_confidence)
     pending = await repo.list_pending_for_chat(db, sub.chat_id, since, settings.min_confidence, limit=500)
     enabled = await repo.enabled_region_ids(db, sub.profile_id)
-    pending_for_me = filter_for_subscriber(pending, enabled, excluded_kinds=sub.excluded_kinds)
+    pending_for_me = filter_for_subscriber(
+        pending, enabled, excluded_kinds=sub.excluded_kinds, excluded_grades=sub.excluded_grades
+    )
 
     lines = ["<b>📊 Статус</b>", ""]
     active = schedule.active_window(now_utc(), scanner.windows, tz(settings.timezone))
@@ -205,14 +238,15 @@ async def build_status(db: Database, settings: Settings, scanner: Scanner, sub: 
         f"Достижений за {settings.lookback_hours} ч: {found} · ещё не отправлено вам: {len(pending_for_me)}"
     )
     lines.append("")
-    if sub.mode == "digest":
+    if sub.is_box:
+        lines.append("Режим: 📦 коробка — без уведомлений, забирайте накопленное кнопкой «Открыть коробку»")
+    elif sub.mode == "digest":
         lines.append(f"Ваш следующий дайджест: {humanize_local(from_iso(sub.next_digest_at), sub.timezone)}")
     else:
         lines.append("Режим: ⚡ сразу")
-    llm = "Claude" if scanner.classifier.llm_enabled else "только ключевые слова"
-    lines.append(f"Классификатор: {escape(llm)}")
+    lines.append(STATUS_PROCESSOR)
     if scanner.classifier.auth_error:
-        lines.append(f"⚠️ {escape(scanner.classifier.auth_error)}")
+        lines.append(f"⚠️ {STATUS_LINK_BROKEN}")
     if scanner.last_error:
         lines.append(f"⚠️ Последняя ошибка: {escape(scanner.last_error[:200])}")
     return "\n".join(lines)
@@ -272,6 +306,8 @@ async def region_posts_screen(
     items = await repo.list_recent_for_municipality(db, municipality_id, since, settings.min_confidence)
     if sub.excluded_kinds:
         items = [c for c in items if picker.candidate_kind(c) not in sub.excluded_kinds]
+    if sub.excluded_grades:
+        items = [c for c in items if picker.grades_ok(c, sub.excluded_grades)]
     page = max(0, page)
     chunk = items[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
     title = f"<b>📍 {escape(region.name)}</b> · за {REGION_DAYS} дн.: {len(items)}"
@@ -290,20 +326,53 @@ async def apply_feedback(
     db: Database, candidate: repo.Candidate, action: str, user_id: int | None
 ) -> tuple[InlineKeyboardMarkup, str]:
     """Отметка под карточкой: возвращает новую клавиатуру карточки и текст всплывающего уведомления."""
+    cid, url = candidate.candidate_id, candidate.url
     if action == "reject":
-        await repo.set_candidate_review(db, candidate.candidate_id, "rejected", user_id)
+        await repo.set_candidate_review(db, cid, "rejected", user_id)
         return (
-            keyboards.card_keyboard(candidate.candidate_id, candidate.url, rejected=True),
-            "Отмечено как «не достижение» — больше никому не покажем",
+            keyboards.card_keyboard(
+                cid, url, rejected=True, reason=candidate.reject_reason, choose_reason=True
+            ),
+            "Скрыто для всех. Почему не достижение? Причина научит ВИШ AI",
+        )
+    if action.startswith("why_"):
+        reason = hints.BY_CODE.get(action.removeprefix("why_"))
+        if reason is None:
+            return keyboards.card_keyboard(
+                cid, url, rejected=True, reason=candidate.reject_reason
+            ), "Неизвестная причина"
+        await repo.set_reject_reason(db, cid, reason.code, user_id)
+        return (
+            keyboards.card_keyboard(cid, url, rejected=True, reason=reason.code),
+            f"Причина «{reason.label}» учтена — ВИШ AI получит её в еженедельных поправках",
         )
     if action == "done":
-        await repo.set_candidate_review(db, candidate.candidate_id, "done", user_id)
+        await repo.set_candidate_review(db, cid, "done", user_id)
+        return keyboards.card_keyboard(cid, url, done=True), "Отлично! Отмечено как поздравленное"
+    await repo.set_candidate_review(db, cid, "pending", user_id)
+    return keyboards.card_keyboard(cid, url), "Возвращено"
+
+
+async def hints_text(db: Database, classifier: Classifier) -> str:
+    """/hints: пересобрать поправки ВИШ AI по причинам «🙈» и показать их."""
+    rows = await feedback_hints.load_rejections(db)
+    text = await feedback_hints.refresh_hints(db, classifier)
+    counts = hints.reason_counts(rows)
+    head = (
+        f"<b>🧠 Поправки ВИШ AI</b>\nПричины «🙈 Не достижение» за {hints.WINDOW_DAYS} дн.: "
+        f"{escape(hints.summary_line(counts))}"
+    )
+    if not text:
         return (
-            keyboards.card_keyboard(candidate.candidate_id, candidate.url, done=True),
-            "Отлично! Отмечено как поздравленное",
+            head + f"\n\nПоправок пока нет: правило появляется, когда причину выбрали хотя бы "
+            f"{hints.MIN_COUNT} раза. Обновляются автоматически по понедельникам и при запуске."
         )
-    await repo.set_candidate_review(db, candidate.candidate_id, "pending", user_id)
-    return keyboards.card_keyboard(candidate.candidate_id, candidate.url), "Возвращено"
+    note = (
+        ""
+        if classifier.llm_enabled
+        else "\n\n⚠️ Модель не подключена — поправки применятся, когда она появится."
+    )
+    return head + "\n\n" + escape(text) + note
 
 
 # --------------------------------------------------------- админские команды
@@ -324,11 +393,14 @@ async def stats_text(db: Database, settings: Settings) -> str:
     )
     lines = [
         "<b>📈 Статистика</b>",
-        f"Подписчиков: {subs.get('total', 0)} (активных {subs.get('active', 0)}, режим «сразу» {subs.get('instant', 0)};"
+        f"Подписчиков: {subs.get('total', 0)} (активных {subs.get('active', 0)}, режим «сразу» {subs.get('instant', 0)},"
+        f" «коробка» {subs.get('box', 0)};"
         f" Telegram {subs.get('telegram', 0)}, MAX {subs.get('max', 0)})",
         f"Сообществ: {cstats['total']} · без id {cstats['unresolved']} · не найдено {cstats['failed']} · дубликатов {cstats['duplicates']}",
         f"Постов сохранено: {posts} · классифицировано {classified} · через модель {llm_calls}",
         f"Кандидатов: {cands} · отклонено {rejected} · поздравлено {done} · доставок {deliveries}",
+        f"Причины «🙈» за {hints.WINDOW_DAYS} дн.: "
+        + escape(hints.summary_line(hints.reason_counts(await feedback_hints.load_rejections(db)))),
     ]
     if errors:
         lines.append("")

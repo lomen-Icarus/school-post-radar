@@ -7,13 +7,13 @@ from aiogram.filters.callback_data import CallbackData
 
 class MenuCb(CallbackData, prefix="m"):
     section: (
-        str  # home (главное меню бота) | main (меню «Радар школ») | t_* (разделы в разработке) | mode | sched | regions | status | help | pause | resume | format | empty | feed | kinds
-        # | feed10 | pending (накопленное) | digest_now | history (уже отправленное) | sport (устар., → kinds)
+        str  # home (главное меню бота) | main (меню «Победы Абитуриента») | t_* (разделы в разработке) | mode | sched | regions | status | help | pause | resume | format | empty | feed | kinds
+        # | feed10 | grades (классы) | pending (накопленное) | digest_now | history (уже отправленное) | sport (устар., → kinds)
     )
 
 
 class ModeCb(CallbackData, prefix="mode"):
-    value: str  # digest | instant
+    value: str  # box | digest | instant
 
 
 class SchedCb(CallbackData, prefix="sc"):
@@ -52,6 +52,12 @@ class KindCb(CallbackData, prefix="kd"):
     value: str
 
 
+class GradeCb(CallbackData, prefix="gr"):
+    """Фильтр «Классы» в «Типах постов»: value — номер класса 1–11 для переключения, «all» — включить все."""
+
+    value: str
+
+
 class PickCb(CallbackData, prefix="pk"):
     """Подборка постов. Всё состояние — в самой кнопке, поэтому экран переживает перезапуск бота.
 
@@ -85,4 +91,19 @@ class CircleCb(CallbackData, prefix="ci"):
     """
 
     a: str
+    v: str = ""
+
+
+class WmCb(CallbackData, prefix="wm"):
+    """«Вотермарка». a — действие, p — номер фото в сессии (0 — экран «Настроить»), v — значение.
+
+    a: intro (экран раздела) | std (режим «стандартное») | cfg (экран «Настроить») | do («Сделать так»: фото
+    получают свои настройки) | mkstd (свои настройки → стандарт) | mk / ps / sz (знак, место, размер v)
+    | ask (ответ про обрезку вытянутого кадра v) | edit (панель одного фото) | cr (обрезка v: keep | 34 | 23)
+    | sh (сдвиг рамки на v %, «0» — по центру) | menu | prev (превью) | go (поставить как на панели)
+    | def (поставить стандарт) | save (настройки фото → стандарт).
+    """
+
+    a: str
+    p: int = 0
     v: str = ""

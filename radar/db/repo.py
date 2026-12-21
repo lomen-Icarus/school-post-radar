@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from radar.classify import grades
 from radar.db.connection import Database
 from radar.utils.timeutil import now_utc, to_iso
 
@@ -59,6 +60,11 @@ class Subscriber:
     platform_chat_type: str | None = None
     list_style: str = "titles"
     excluded_kinds: frozenset[str] = frozenset()
+    excluded_grades: frozenset[int] = frozenset()
+
+    @property
+    def is_box(self) -> bool:
+        return self.mode == "box"
 
     @property
     def include_sport(self) -> bool:
@@ -79,7 +85,7 @@ class Subscriber:
             username=row.get("username"),
             first_name=row.get("first_name"),
             is_active=bool(row["is_active"]),
-            mode=row["mode"],
+            mode="box" if row.get("quiet") else row["mode"],
             digest_times=row["digest_times"],
             interval_days=int(row["interval_days"]),
             digest_format=row["digest_format"],
@@ -97,6 +103,7 @@ class Subscriber:
             platform_chat_type=row.get("platform_chat_type"),
             list_style=row.get("list_style") or "titles",
             excluded_kinds=_excluded_kinds(row),
+            excluded_grades=grades.parse_excluded(row.get("excluded_grades")),
         )
 
 
@@ -105,6 +112,16 @@ def _excluded_kinds(row: dict[str, Any]) -> frozenset[str]:
     if raw is None:  # до миграции 004
         return frozenset() if row.get("include_sport", 1) else frozenset({"sport"})
     return frozenset(k for k in str(raw).split(",") if k)
+
+
+MODES = ("box", "digest", "instant")
+
+
+def _mode_columns(mode: str) -> dict[str, Any]:
+    """Режим доставки → колонки таблицы. «Коробка» — флаг quiet (mode хранит прежний выбор)."""
+    if mode not in MODES:
+        raise ValueError(f"Неизвестный режим доставки: {mode}")
+    return {"quiet": 1} if mode == "box" else {"mode": mode, "quiet": 0}
 
 
 async def get_subscriber(db: Database, chat_id: int) -> Subscriber | None:
@@ -119,8 +136,11 @@ async def upsert_subscriber(
     first_name: str | None,
     default_digest_times: str,
     default_timezone: str,
+    default_mode: str = "box",
 ) -> tuple[Subscriber, bool]:
     """Создать подписчика и профиль (идемпотентно). Возвращает (подписчик, создан_впервые)."""
+    cols = _mode_columns(default_mode)
+    mode, quiet = cols.get("mode", "digest"), cols["quiet"]
     now = to_iso(now_utc())
     profile_id = profile_id_for_chat(chat_id)
     existing = await get_subscriber(db, chat_id)
@@ -133,8 +153,9 @@ async def upsert_subscriber(
     await db.execute(
         """
         INSERT INTO subscribers (chat_id, profile_id, username, first_name, digest_times, timezone,
-                                 created_at, updated_at, last_seen_at, platform, platform_chat_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'telegram', ?)
+                                 created_at, updated_at, last_seen_at, platform, platform_chat_id,
+                                 mode, quiet)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'telegram', ?, ?, ?)
         ON CONFLICT(chat_id) DO UPDATE SET
             username = excluded.username, first_name = excluded.first_name, last_seen_at = excluded.last_seen_at
         """,
@@ -149,6 +170,8 @@ async def upsert_subscriber(
             now,
             now,
             chat_id,
+            mode,
+            quiet,
         ),
     )
     await db.commit()
@@ -173,12 +196,15 @@ async def upsert_platform_subscriber(
     first_name: str | None,
     default_digest_times: str,
     default_timezone: str,
+    default_mode: str = "box",
 ) -> tuple[Subscriber, bool]:
     """Подписчик другого мессенджера (MAX): внутренний chat_id выдаётся из отрицательного диапазона."""
     if platform == "telegram":
         return await upsert_subscriber(
-            db, platform_chat_id, username, first_name, default_digest_times, default_timezone
+            db, platform_chat_id, username, first_name, default_digest_times, default_timezone, default_mode
         )
+    cols = _mode_columns(default_mode)
+    mode, quiet = cols.get("mode", "digest"), cols["quiet"]
     now = to_iso(now_utc())
     async with _foreign_id_lock:  # один процесс: замок исключает выдачу одного id двум новым чатам
         existing = await get_platform_subscriber(db, platform, platform_chat_id)
@@ -206,8 +232,8 @@ async def upsert_platform_subscriber(
             """
             INSERT INTO subscribers (chat_id, profile_id, username, first_name, digest_times, timezone,
                                      created_at, updated_at, last_seen_at,
-                                     platform, platform_chat_id, platform_chat_type)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                     platform, platform_chat_id, platform_chat_type, mode, quiet)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 chat_id,
@@ -222,6 +248,8 @@ async def upsert_platform_subscriber(
                 platform,
                 platform_chat_id,
                 chat_type,
+                mode,
+                quiet,
             ),
         )
         await db.commit()
@@ -233,6 +261,8 @@ async def upsert_platform_subscriber(
 async def update_subscriber(db: Database, chat_id: int, **fields: Any) -> None:
     if not fields:
         return
+    if "mode" in fields:  # mode="box" и т.п. раскладываем по колонкам (см. _mode_columns)
+        fields.update(_mode_columns(fields.pop("mode")))
     fields["updated_at"] = to_iso(now_utc())
     cols = ", ".join(f"{k} = ?" for k in fields)
     await db.execute(f"UPDATE subscribers SET {cols} WHERE chat_id = ?", (*fields.values(), chat_id))
@@ -260,8 +290,12 @@ async def touch_subscriber(db: Database, chat_id: int) -> None:
 
 
 async def list_active_subscribers(db: Database, mode: str | None = None) -> list[Subscriber]:
-    if mode:
-        rows = await db.fetchall("SELECT * FROM subscribers WHERE is_active = 1 AND mode = ?", (mode,))
+    if mode == "box":
+        rows = await db.fetchall("SELECT * FROM subscribers WHERE is_active = 1 AND quiet = 1")
+    elif mode:
+        rows = await db.fetchall(
+            "SELECT * FROM subscribers WHERE is_active = 1 AND mode = ? AND quiet = 0", (mode,)
+        )
     else:
         rows = await db.fetchall("SELECT * FROM subscribers WHERE is_active = 1")
     return [Subscriber.from_row(r) for r in rows]
@@ -269,7 +303,7 @@ async def list_active_subscribers(db: Database, mode: str | None = None) -> list
 
 async def list_due_digests(db: Database, now: datetime) -> list[Subscriber]:
     rows = await db.fetchall(
-        "SELECT * FROM subscribers WHERE is_active = 1 AND mode = 'digest' "
+        "SELECT * FROM subscribers WHERE is_active = 1 AND mode = 'digest' AND quiet = 0 "
         "AND next_digest_at IS NOT NULL AND next_digest_at <= ?",
         (to_iso(now),),
     )
@@ -279,7 +313,8 @@ async def list_due_digests(db: Database, now: datetime) -> list[Subscriber]:
 async def count_subscribers(db: Database) -> dict[str, int]:
     row = await db.fetchone(
         "SELECT COUNT(*) AS total, SUM(is_active) AS active, "
-        "SUM(CASE WHEN mode = 'instant' AND is_active = 1 THEN 1 ELSE 0 END) AS instant, "
+        "SUM(CASE WHEN mode = 'instant' AND quiet = 0 AND is_active = 1 THEN 1 ELSE 0 END) AS instant, "
+        "SUM(CASE WHEN quiet = 1 AND is_active = 1 THEN 1 ELSE 0 END) AS box, "
         "SUM(CASE WHEN platform = 'telegram' THEN 1 ELSE 0 END) AS telegram, "
         "SUM(CASE WHEN platform = 'max' THEN 1 ELSE 0 END) AS max FROM subscribers"
     )
@@ -729,6 +764,7 @@ class Candidate:
     text: str = ""
     is_repost: bool = False
     attachments: list[str] = field(default_factory=list)
+    reject_reason: str | None = None
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> Candidate:
@@ -764,6 +800,7 @@ class Candidate:
             text=row.get("text") or "",
             is_repost=bool(row.get("is_repost") or 0),
             attachments=_list(row.get("attachments")),
+            reject_reason=row.get("reject_reason") or None,
         )
 
 
@@ -923,11 +960,35 @@ async def record_delivery(
 
 
 async def set_candidate_review(db: Database, candidate_id: int, status: str, reviewed_by: int | None) -> None:
+    """Отметка под карточкой. Причина «не достижения» сохраняется, только пока пост отклонён."""
     await db.execute(
-        "UPDATE achievement_candidates SET review_status = ?, reviewed_at = ?, reviewed_by = ? WHERE candidate_id = ?",
-        (status, to_iso(now_utc()), reviewed_by, candidate_id),
+        "UPDATE achievement_candidates SET review_status = ?, reviewed_at = ?, reviewed_by = ?, "
+        "reject_reason = CASE WHEN ? = 'rejected' THEN reject_reason END WHERE candidate_id = ?",
+        (status, to_iso(now_utc()), reviewed_by, status, candidate_id),
     )
     await db.commit()
+
+
+async def set_reject_reason(db: Database, candidate_id: int, reason: str, reviewed_by: int | None) -> None:
+    """Причина «🙈 Не достижение». Заодно отклоняет пост, если отметку успели снять в другом чате."""
+    await db.execute(
+        "UPDATE achievement_candidates SET review_status = 'rejected', reject_reason = ?, reviewed_at = ?, "
+        "reviewed_by = ? WHERE candidate_id = ?",
+        (reason, to_iso(now_utc()), reviewed_by, candidate_id),
+    )
+    await db.commit()
+
+
+async def list_rejections(db: Database, since: datetime) -> list[tuple[str, str]]:
+    """(причина, текст поста) для отклонённых с причиной с момента `since`, от новых к старым."""
+    rows = await db.fetchall(
+        "SELECT a.reject_reason, COALESCE(p.text, '') AS text FROM achievement_candidates a "
+        "JOIN posts p ON p.owner_id = a.owner_id AND p.post_id = a.post_id "
+        "WHERE a.review_status = 'rejected' AND a.reject_reason IS NOT NULL AND a.reviewed_at >= ? "
+        "ORDER BY a.reviewed_at DESC",
+        (to_iso(since),),
+    )
+    return [(str(r["reject_reason"]), str(r["text"])) for r in rows]
 
 
 async def count_candidates_since(db: Database, since: datetime, min_confidence: float) -> int:

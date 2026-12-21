@@ -12,7 +12,7 @@ from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand, BotCommandScopeChat
 
-from radar.bot.handlers import admin, circle, feedback, picks, regions, start, status
+from radar.bot.handlers import admin, circle, feedback, picks, regions, start, status, watermark
 from radar.bot.handlers import settings as settings_handlers
 from radar.bot.middlewares import AccessMiddleware, SubscriberMiddleware
 from radar.config import Settings
@@ -22,8 +22,9 @@ log = logging.getLogger(__name__)
 
 USER_COMMANDS = [
     BotCommand(command="start", description="Главное меню"),
-    BotCommand(command="radar", description="Радар школ"),
+    BotCommand(command="radar", description="Победы Абитуриента"),
     BotCommand(command="circle", description="Кружочек из видео"),
+    BotCommand(command="watermark", description="Знак ВИШ на фото"),
     BotCommand(command="settings", description="Настройки уведомлений"),
     BotCommand(command="regions", description="Территории"),
     BotCommand(command="status", description="Что происходит сейчас"),
@@ -76,6 +77,7 @@ def create_dispatcher(settings: Settings, db: Database, **deps: object) -> Dispa
     dp.include_router(settings_handlers.build_router())
     # После настроек: их текстовые шаги привязаны к FSM и должны срабатывать раньше ожидания «Кружочка».
     dp.include_router(circle.build_router(settings, db))
+    dp.include_router(watermark.build_router(settings, db))
     dp.include_router(regions.build_router())
     dp.include_router(status.build_router())
     dp.include_router(picks.build_router())
@@ -104,7 +106,7 @@ async def setup_bot_commands(bot: Bot, settings: Settings) -> None:
     try:
         await bot.set_my_short_description("Достижения учеников школ Чувашии из ВК — в Telegram")
         await bot.set_my_description(
-            "Радар школьных достижений: дважды в день просматривает ленты ВК школ Чувашии и присылает посты, "
+            "Победы Абитуриента: дважды в день просматривает ленты ВК школ Чувашии и присылает посты, "
             "где ученики победили, стали призёрами или поступили — чтобы факультет успел поздравить их."
         )
     except Exception as exc:

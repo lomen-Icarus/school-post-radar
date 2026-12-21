@@ -7,7 +7,7 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
 from radar.bot import services
-from radar.bot.callbacks import KindCb, MenuCb, PickCb
+from radar.bot.callbacks import GradeCb, KindCb, MenuCb, PickCb
 from radar.bot.handlers.common import edit_or_send
 from radar.config import Settings
 from radar.db import repo
@@ -32,6 +32,22 @@ def build_router() -> Router:
     ) -> None:
         sub, toast = await services.toggle_kind(db, subscriber, callback_data.value)
         screen = services.kinds_screen(sub)
+        await edit_or_send(query, screen.text, screen.markup)
+        await query.answer(toast)
+
+    # ------------------------------------------------------------- классы
+    @router.callback_query(MenuCb.filter(F.section == "grades"))
+    async def cb_grades(query: CallbackQuery, subscriber: repo.Subscriber) -> None:
+        screen = services.grades_screen(subscriber)
+        await edit_or_send(query, screen.text, screen.markup)
+        await query.answer()
+
+    @router.callback_query(GradeCb.filter())
+    async def cb_grade_toggle(
+        query: CallbackQuery, callback_data: GradeCb, db: Database, subscriber: repo.Subscriber
+    ) -> None:
+        sub, toast = await services.toggle_grade(db, subscriber, callback_data.value)
+        screen = services.grades_screen(sub)
         await edit_or_send(query, screen.text, screen.markup)
         await query.answer(toast)
 

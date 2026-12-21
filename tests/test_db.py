@@ -19,6 +19,11 @@ async def test_bootstrap_is_idempotent(settings):
         {"version": 3},
         {"version": 4},
         {"version": 5},
+        {"version": 6},
+        {"version": 7},
+        {"version": 8},
+        {"version": 9},
+        {"version": 10},
     ]
     await db.close()
 

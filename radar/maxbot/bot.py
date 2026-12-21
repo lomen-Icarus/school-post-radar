@@ -1,4 +1,4 @@
-"""Бот радара в мессенджере MAX: разбор событий, команды и кнопки.
+"""Бот «Победы Абитуриента» в мессенджере MAX: разбор событий, команды и кнопки.
 
 Экраны, тексты и клавиатуры общие с Telegram (radar.bot.services / keyboards / texts), поэтому оба бота
 выглядят и ведут себя одинаково. Подписчик MAX — личный диалог (адресуется по user_id) или групповой
@@ -21,6 +21,7 @@ from radar.bot import formatting, keyboards, services, texts
 from radar.bot.callbacks import (
     FeedbackCb,
     FormatCb,
+    GradeCb,
     KindCb,
     MenuCb,
     ModeCb,
@@ -29,6 +30,7 @@ from radar.bot.callbacks import (
     RegionCb,
     RegionPostsCb,
     SchedCb,
+    WmCb,
 )
 from radar.classify.service import Classifier
 from radar.config import Settings
@@ -36,6 +38,7 @@ from radar.db import repo
 from radar.db.connection import Database
 from radar.maxbot.client import MaxApiError, MaxClient
 from radar.maxbot.markup import to_max_attachments
+from radar.maxbot.watermark import MaxWatermark, image_attachment
 from radar.pipeline.notifier import Notifier
 from radar.pipeline.scanner import Scanner, TickStats
 from radar.utils.timeutil import format_times, parse_times
@@ -54,7 +57,8 @@ UPDATE_TYPES = [
 ]
 USER_COMMANDS = [
     ("start", "Главное меню"),
-    ("radar", "Радар школ"),
+    ("radar", "Победы Абитуриента"),
+    ("watermark", "Знак ВИШ на фото"),
     ("settings", "Настройки уведомлений"),
     ("regions", "Территории"),
     ("status", "Что происходит сейчас"),
@@ -66,7 +70,7 @@ USER_COMMANDS = [
     ("resume", "Возобновить уведомления"),
     ("help", "Помощь"),
 ]
-ADMIN_COMMANDS = {"scan_now", "reclassify", "resolve", "stats", "check"}
+ADMIN_COMMANDS = {"scan_now", "reclassify", "resolve", "stats", "check", "hints"}
 _CALLBACKS: dict[str, type[CallbackData]] = {
     "m": MenuCb,
     "mode": ModeCb,
@@ -77,7 +81,9 @@ _CALLBACKS: dict[str, type[CallbackData]] = {
     "fb": FeedbackCb,
     "noop": NoopCb,
     "kd": KindCb,
+    "gr": GradeCb,
     "pk": PickCb,
+    "wm": WmCb,
 }
 SCAN_PROGRESS_EVERY = 5.0  # секунд между правками сообщения о ходе обхода
 
@@ -130,6 +136,7 @@ class MaxBot:
         self.restricted = bool(settings.max_allowed_user_ids)
         self.states: dict[int, str] = {}  # внутренний chat_id → ожидаемый ввод (custom_times | timezone)
         self._tasks: set[asyncio.Task[Any]] = set()
+        self.watermark = MaxWatermark(self)
 
     # --------------------------------------------------------------- запуск
     async def setup(self) -> dict[str, Any]:
@@ -185,6 +192,7 @@ class MaxBot:
             name,
             self.settings.default_digest_times,
             self.settings.timezone,
+            self.settings.default_mode,
         )
         return await services.init_new_subscriber(self.db, sub, created), created
 
@@ -242,7 +250,8 @@ class MaxBot:
         if target is None:
             return
         text = ((message.get("body") or {}).get("text") or "").strip()
-        if not text:
+        image = image_attachment(message)
+        if not text and image is None:
             return
         is_command = text.startswith("/")
         user_id = sender.get("user_id")
@@ -254,11 +263,21 @@ class MaxBot:
             return
         existing = await repo.get_platform_subscriber(self.db, PLATFORM, int(target))
         state = self.states.get(existing.chat_id) if existing else None
-        if chat_type == "chat" and not is_command and state is None:
+        wants_image = image is not None and (
+            chat_type == "dialog" or (existing is not None and self.watermark.wants(existing.chat_id, False))
+        )
+        if chat_type == "chat" and not is_command and state is None and not wants_image:
             return  # обычная переписка в группе боту не адресована
         sub, created = await self._subscriber(chat_type, int(target), sender)
         ctx = Ctx(sub, created, user_id, sender.get("first_name") or sender.get("name"))
-        if is_command:
+        if wants_image and not is_command:
+            assert image is not None
+            self.watermark.spawn(
+                self.watermark.on_image(ctx, image)
+            )  # скачивание и рендер не держат опрос событий
+        elif not text:
+            return
+        elif is_command:
             name, _, arg = text[1:].partition(" ")
             await self._command(ctx, name.split("@", 1)[0].lower(), arg.strip())
         elif state == "custom_times":
@@ -358,6 +377,8 @@ class MaxBot:
         elif name in ("radar", "settings"):
             self.states.pop(ctx.sub.chat_id, None)
             await self._show(ctx, await self._main_screen(self.db, ctx.sub))
+        elif name == "watermark":
+            await self.watermark.open(ctx)
         elif name == "help":
             await self._show(ctx, await services.help_screen(self.db, self.settings))
         elif name == "regions":
@@ -406,6 +427,8 @@ class MaxBot:
             await self._send(ctx, await services.stats_text(self.db, self.settings))
         elif name == "resolve":
             await self._send(ctx, await services.resolve_text(self.db, self.settings, self.scanner))
+        elif name == "hints":
+            await self._send(ctx, await services.hints_text(self.db, self.classifier))
         elif name == "check":
             await self._send(ctx, await services.check_text(arg, self.classifier, self.scanner))
         elif name == "reclassify":
@@ -512,6 +535,8 @@ class MaxBot:
                 await self._show(ctx, services.home_screen(platform=PLATFORM))
             elif texts.is_soon(section, PLATFORM):
                 await self._toast(ctx, texts.soon_toast(section, PLATFORM))
+            elif section == "t_wmark":
+                await self.watermark.open(ctx)
             elif section == "main":
                 self.states.pop(sub.chat_id, None)
                 await self._show(ctx, await self._main_screen(db, sub))
@@ -536,6 +561,8 @@ class MaxBot:
                 self.spawn(self.notifier.deliver_batch(sub, size))
             elif section in ("kinds", "sport"):
                 await self._show(ctx, services.kinds_screen(sub))
+            elif section == "grades":
+                await self._show(ctx, services.grades_screen(sub))
             elif section == "pending":
                 await self._show(ctx, await services.pending_screen(db, self.settings, sub))
             elif section == "digest_now":
@@ -554,8 +581,8 @@ class MaxBot:
         elif isinstance(data, ModeCb):
             if data.value == "digest":
                 sub = await services.reschedule(db, sub.chat_id, mode="digest")
-            elif data.value == "instant":
-                await repo.update_subscriber(db, sub.chat_id, mode="instant")
+            elif data.value in ("instant", "box"):
+                await repo.update_subscriber(db, sub.chat_id, mode=data.value)
                 sub = await services.refreshed(db, sub)
             await self._show(ctx, services.mode_screen(sub), "Режим сохранён")
         elif isinstance(data, SchedCb):
@@ -583,6 +610,9 @@ class MaxBot:
         elif isinstance(data, KindCb):
             sub, toast = await services.toggle_kind(db, sub, data.value)
             await self._show(ctx, services.kinds_screen(sub), toast)
+        elif isinstance(data, GradeCb):
+            sub, toast = await services.toggle_grade(db, sub, data.value)
+            await self._show(ctx, services.grades_screen(sub), toast)
         elif isinstance(data, PickCb):
             if data.v == "go":
                 if not data.k or not data.r:
@@ -594,6 +624,8 @@ class MaxBot:
                 await self._show(ctx, await services.pick_screen(db, self.settings, sub, data))
         elif isinstance(data, NoopCb):
             await self._toast(ctx, "Уже отмечено")
+        elif isinstance(data, WmCb):
+            await self.watermark.on_callback(ctx, data)
 
     async def _schedule_callback(self, ctx: Ctx, data: SchedCb) -> None:
         sub = ctx.sub

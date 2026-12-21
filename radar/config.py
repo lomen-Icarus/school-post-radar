@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -70,22 +71,57 @@ class Settings(BaseSettings):
     )
     claude_fallbacks: bool = Field(default=True, alias="CLASSIFIER_FALLBACKS")
     classifier_concurrency: int = Field(default=3, ge=1, le=10)
+    # Свой адрес API в формате Anthropic (прокси/шлюз, например для тестов). Пусто — api.anthropic.com.
+    # ANTHROPIC_BASE_URL принимается тоже: так адрес обычно называют в инструкциях к прокси.
+    classifier_base_url: str = Field(
+        default="",
+        validation_alias=AliasChoices("CLASSIFIER_BASE_URL", "ANTHROPIC_BASE_URL", "classifier_base_url"),
+    )
+    # Ключ для CLASSIFIER_BASE_URL (или ANTHROPIC_AUTH_TOKEN); пусто — берётся ANTHROPIC_API_KEY.
+    classifier_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("CLASSIFIER_API_KEY", "ANTHROPIC_AUTH_TOKEN", "classifier_api_key"),
+    )
 
     # Расписание
     timezone: str = "Europe/Moscow"
     scan_windows: str = "08:00-12:45,17:00-20:45"
     scan_tick_seconds: int = Field(default=300, ge=30, le=3600)
     lookback_hours: int = Field(default=48, ge=1, le=24 * 14)
+    # Перепроверка моделью отложенных постов не берёт посты, опубликованные раньше этой даты
+    # (ГГГГ-ММ-ДД, полночь в TIMEZONE); они помечаются как пропущенные. Пусто — без ограничения.
+    classify_not_before: date | None = None
     monitor_scope: Literal["all", "official"] = "all"
     wall_count: int = Field(default=20, ge=5, le=100)
     min_confidence: float = Field(default=0.6, ge=0.0, le=1.0)
     default_digest_times: str = "13:00,21:00"
+    # Режим доставки новых подписчиков: box — «коробка» без уведомлений, digest — по расписанию,
+    # instant — сразу. На уже зарегистрированных не влияет.
+    default_mode: Literal["box", "digest", "instant"] = "box"
+    # Сколько хранится накопленное в «коробке» (часы): её открывают когда удобно, поэтому окно шире
+    # LOOKBACK_HOURS. Берётся большее из двух.
+    box_lookback_hours: int = Field(default=24 * 7, ge=1, le=24 * 30)
     catchup_max_per_tick: int = Field(default=60, ge=1, le=500)
 
     # Хранилище
     db_path: Path = Path("data/radar.sqlite")
     registry_seed_path: Path = Path("data/registry_seed.sqlite")
     log_level: str = "INFO"
+
+    @field_validator("classify_not_before", mode="before")
+    @classmethod
+    def _empty_date(cls, value: object) -> object:
+        if isinstance(value, str) and (not value.strip() or value.strip().startswith("#")):
+            return None
+        return value
+
+    @field_validator("anthropic_api_key", "classifier_base_url", "classifier_api_key", mode="before")
+    @classmethod
+    def _drop_comment_value(cls, value: object) -> object:
+        """`KEY=   # пояснение` (как в .env.example) python-dotenv отдаёт как «# пояснение» — это пустое значение."""
+        if isinstance(value, str) and value.strip().startswith("#"):
+            return ""
+        return value
 
     @field_validator("timezone")
     @classmethod
@@ -138,7 +174,14 @@ class Settings(BaseSettings):
 
     @property
     def llm_enabled(self) -> bool:
-        return bool(self.anthropic_api_key.strip())
+        return bool(self.anthropic_api_key.strip() or self.classifier_base_url.strip())
+
+    @property
+    def llm_api_key(self) -> str:
+        """Ключ, с которым идём в модель: для своего адреса — CLASSIFIER_API_KEY, если он задан."""
+        if self.classifier_base_url.strip() and self.classifier_api_key.strip():
+            return self.classifier_api_key.strip()
+        return self.anthropic_api_key.strip()
 
     @property
     def vk_enabled(self) -> bool:

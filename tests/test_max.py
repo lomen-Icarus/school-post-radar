@@ -38,7 +38,10 @@ class FakeMax:
     def handler(self, request: httpx.Request) -> httpx.Response:
         url = urlsplit(str(request.url))
         params = {k: v[0] for k, v in parse_qs(url.query).items()}
-        body = json.loads(request.content) if request.content else None
+        try:
+            body = json.loads(request.content) if request.content else None
+        except ValueError:  # загрузка файла: multipart, не JSON
+            body = None
         self.calls.append(
             {
                 "method": request.method,
@@ -55,7 +58,7 @@ class FakeMax:
             self.mid += 1
             return httpx.Response(200, json={"message": {"body": {"mid": f"mid.{self.mid}", "seq": 1}}})
         if url.path == "/me":
-            return httpx.Response(200, json={"user_id": 1, "first_name": "Радар", "username": "radar_bot"})
+            return httpx.Response(200, json={"user_id": 1, "first_name": "Победы", "username": "radar_bot"})
         if url.path == "/updates":
             return httpx.Response(200, json={"updates": [], "marker": params.get("marker")})
         if url.path == "/subscriptions" and request.method == "GET":
@@ -273,8 +276,14 @@ async def test_feedback_button_updates_card_and_hides_post(db, settings, fake, c
     await bot.handle_update(_callback(3, f"fb:reject:{cid}"))
     answer = fake.answers()[-1]["json"]
     assert "Победа" in answer["message"]["text"]
-    assert answer["message"]["attachments"][0]["payload"]["buttons"][1][0]["payload"] == f"fb:undo:{cid}"
+    rows = answer["message"]["attachments"][0]["payload"]["buttons"]
+    assert rows[1][0]["payload"] == f"fb:why_ann:{cid}"  # после «🙈» — выбор причины
+    assert rows[-1][0]["payload"] == f"fb:undo:{cid}"
     assert (await repo.get_candidate(db, cid)).review_status == "rejected"
+    await bot.handle_update(_callback(3, f"fb:why_oth:{cid}"))
+    rows = fake.answers()[-1]["json"]["message"]["attachments"][0]["payload"]["buttons"]
+    assert rows[1][0]["text"] == "🙈 Причина: 🏫 Чужая школа"
+    assert (await repo.get_candidate(db, cid)).reject_reason == "oth"
 
 
 async def test_access_restriction_and_admin_commands(db, tmp_path, fake, client):

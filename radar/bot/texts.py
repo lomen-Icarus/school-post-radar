@@ -4,11 +4,18 @@ from __future__ import annotations
 
 from html import escape
 
+from radar.classify import grades
 from radar.config import Settings
 from radar.db.repo import Subscriber
 from radar.utils.timeutil import from_iso, humanize_local
 
-MODE_LABELS = {"digest": "📦 Дайджест по расписанию", "instant": "⚡ Сразу, как найдём"}
+# Порядок важен: так режимы идут в меню выбора (сверху — режим по умолчанию).
+MODE_LABELS = {
+    "box": "📦 Коробка, без уведомлений",
+    "digest": "🕐 Дайджест по расписанию",
+    "instant": "⚡ Сразу, как найдём",
+}
+MODE_BUTTONS = {"box": "📦 Режим: коробка", "digest": "🕐 Режим: дайджест", "instant": "⚡ Режим: сразу"}
 FORMAT_LABELS = {"cards": "📇 Карточки", "list": "📋 Список", "links": "🔗 Школа: ссылка"}
 KIND_LABELS = {
     "olympiad": "🧠 Олимпиада",
@@ -21,7 +28,7 @@ KIND_LABELS = {
 }
 
 
-# Разделы главного меню под «Радаром»: section кнопки → (подпись, дата запуска или "").
+# Разделы главного меню под «Победами Абитуриента»: section кнопки → (подпись, дата запуска или "").
 TOOLS: dict[str, tuple[str, str]] = {
     "t_circle": ("⭕ Кружочек", ""),
     "t_wmark": ("💧 Вотермарка", ""),
@@ -31,7 +38,7 @@ TOOLS: dict[str, tuple[str, str]] = {
     "t_draw": ("🎨 Рисовать", "01.01.27"),
 }
 # Готовые разделы; остальные кнопки уже видны, но при нажатии бот только сообщает, когда раздел появится.
-LIVE_TOOLS = frozenset({"t_circle"})
+LIVE_TOOLS = frozenset({"t_circle", "t_wmark"})
 SOON_TOOLS: dict[str, tuple[str, str]] = {k: v for k, v in TOOLS.items() if k not in LIVE_TOOLS}
 # В MAX бот не может отправить настоящий кружок (в Bot API MAX нет такого вложения), поэтому там
 # «Кружочек» пока заглушка со своей датой запуска; в Telegram он уже работает.
@@ -48,7 +55,7 @@ def is_soon(section: str, platform: str = "telegram") -> bool:
     return section in SOON_TOOLS or (platform == "max" and section in MAX_TOOL_DATES)
 
 
-RADAR_LABEL = "🛰 Радар школ"
+RADAR_LABEL = "🎓 Победы Абитуриента"
 
 
 def soon_button(section: str, platform: str = "telegram") -> str:
@@ -72,7 +79,8 @@ def home_text(intro: str | None = None, platform: str = "telegram") -> str:
         "<b>🏠 Главное меню</b>\n\n"
         f"{RADAR_LABEL} — достижения учеников из ВК-сообществ школ: настройки, накопленное и уже "
         "отправленное.\n"
-        f"{circle}\n"
+        f"{circle}"
+        "💧 Вотермарка — пришли фото, поставлю знак ВИШ по стандарту команды.\n\n"
         "Остальные разделы пока в разработке, рядом с ними указана дата запуска."
     )
     return f"{intro}\n\n{body}" if intro else body
@@ -92,11 +100,17 @@ def welcome(first_name: str | None, created: bool, sub: Subscriber) -> str:
         "успел поздравить их под постом.\n\n"
     )
     if created:
-        times = escape(sub.digest_times.replace(",", ", "))
-        intro += (
-            f"По умолчанию: дайджест в <b>{times}</b> ({escape(_tz_label(sub.timezone))}), "
-            "все 23 территории включены.\n\n"
-        )
+        if sub.is_box:
+            how = (
+                "режим «коробка»: найденное копится без уведомлений, а забираете его сами кнопкой "
+                "«📦 Открыть коробку», когда удобно"
+            )
+        elif sub.mode == "instant":
+            how = "каждое достижение приходит сразу, как найдём"
+        else:
+            times = escape(sub.digest_times.replace(",", ", "))
+            how = f"дайджест в <b>{times}</b> ({escape(_tz_label(sub.timezone))})"
+        intro += f"По умолчанию: {how}; все 23 территории включены.\n\n"
     return intro + "Всё делается кнопками, ничего вводить не нужно."
 
 
@@ -110,11 +124,12 @@ def help_text(settings: Settings, communities_total: int) -> str:
         f"• В окна {windows} ({escape(_tz_label(settings.timezone))}) бот по очереди обходит "
         f"{communities_total} сообществ школ ({scope}), чтобы нагрузка была ровной.\n"
         f"• Новые посты за последние {settings.lookback_hours} ч проверяются на «достижение ученика» "
-        "(ключевые слова + модель Claude).\n"
-        "• Найденное приходит пачкой в выбранное время или сразу — как настроите.\n\n"
+        "(ключевые слова + модель ВИШ AI).\n"
+        "• Найденное копится в «коробке» без уведомлений (по умолчанию), приходит пачкой в выбранное "
+        "время или сразу — как настроите.\n\n"
         "<b>Команды</b>\n"
         "/start или /menu — главное меню\n"
-        "/radar или /settings — Радар школ: настройки и кнопки\n"
+        "/radar или /settings — Победы Абитуриента: настройки и кнопки\n"
         "/regions — территории\n"
         "/status — что происходит сейчас\n"
         "/digest — прислать накопленное сейчас\n"
@@ -124,11 +139,12 @@ def help_text(settings: Settings, communities_total: int) -> str:
         "/pause и /resume — пауза и возобновление\n"
         "/tz Europe/Moscow — часовой пояс расписания\n\n"
         "<b>Кнопки внизу меню</b>\n"
-        "📤 <b>Прислать накопленное</b> — всё новое по вашим настройкам, первые 5 или своя подборка "
+        "📤 <b>Прислать накопленное</b> (в режиме «коробка» — 📦 <b>Открыть коробку</b>) — всё новое по вашим настройкам, первые 5 или своя подборка "
         "(тип, период, формат, территории, порядок и сколько за раз).\n"
         "🗂 <b>Уже отправленное</b> — та же подборка по тому, что уже приходило; на дайджесты не влияет.\n\n"
         "В каждой карточке есть кнопки «Не достижение» и «Поздравили» — так вы отмечаете обработанное, "
-        "а ошибочные срабатывания больше никому не показываются."
+        "а ошибочные срабатывания больше никому не показываются. После «Не достижение» выберите причину: "
+        "раз в неделю бот собирает частые причины в поправки для ВИШ AI, и похожие посты он будет пропускать."
     )
 
 
@@ -146,6 +162,7 @@ def settings_overview(sub: Subscriber, enabled_regions: int, total_regions: int)
     times = escape(sub.digest_times.replace(",", ", "))
     interval = "каждый день" if sub.interval_days == 1 else f"раз в {sub.interval_days} дн."
     nxt = humanize_local(from_iso(sub.next_digest_at), sub.timezone) if sub.mode == "digest" else "—"
+    # Расписание остаётся сохранённым и в других режимах: оно снова заработает при возврате к дайджесту.
     state = "▶️ активен" if sub.is_active else "⏸ на паузе"
     return (
         f"<b>{RADAR_LABEL} · ⚙️ Настройки</b>\n\n"
@@ -155,6 +172,7 @@ def settings_overview(sub: Subscriber, enabled_regions: int, total_regions: int)
         f"Следующий дайджест: {nxt}\n"
         f"Формат: {FORMAT_LABELS.get(sub.feed_format, sub.feed_format)}\n"
         f"Типы постов: {escape(kinds_summary(sub))}\n"
+        f"Классы: {escape(grades.summary(sub.excluded_grades))}\n"
         f"Территории: {enabled_regions} из {total_regions}\n"
         f"Часовой пояс: {escape(sub.timezone)}\n"
         f"Пустые дайджесты: {'сообщать' if sub.notify_empty else 'не присылать'}"
@@ -164,7 +182,9 @@ def settings_overview(sub: Subscriber, enabled_regions: int, total_regions: int)
 def mode_screen(sub: Subscriber) -> str:
     return (
         "<b>🔔 Режим доставки</b>\n\n"
-        "📦 <b>Дайджест</b> — всё найденное приходит пачкой в назначенное время.\n"
+        "📦 <b>Коробка</b> — бот ничего не присылает сам и не беспокоит уведомлениями. Найденное копится "
+        "(до 7 дней), а вы открываете коробку кнопкой «📦 Открыть коробку», когда удобно.\n"
+        "🕐 <b>Дайджест</b> — всё найденное приходит пачкой в назначенное время.\n"
         "⚡ <b>Сразу</b> — каждое достижение приходит отдельной карточкой, как только бот его нашёл "
         "(в часы сканирования).\n\n"
         f"Сейчас: {MODE_LABELS.get(sub.mode, sub.mode)}"
@@ -211,8 +231,24 @@ def region_pick_screen() -> str:
 def kinds_screen(sub: Subscriber) -> str:
     return (
         "<b>🏷 Типы постов</b>\n\n"
-        "Отметьте, какие достижения присылать. Отключённые типы не придут ни в дайджест, ни «сразу».\n\n"
-        f"Сейчас: {escape(kinds_summary(sub))}"
+        "Отметьте, какие достижения присылать. Отключённые типы не придут ни в дайджест, ни «сразу».\n"
+        "🔢 <b>Классы</b> — отдельный фильтр по классам учеников.\n\n"
+        f"Сейчас: {escape(kinds_summary(sub))}\n"
+        f"Классы: {escape(grades.summary(sub.excluded_grades))}"
+    )
+
+
+def grades_screen(sub: Subscriber) -> str:
+    return (
+        "<b>🔢 Классы</b>\n\n"
+        "Отметьте, посты про какие классы присылать.\n"
+        "• Если в посте класс не указан — он придёт всегда.\n"
+        "• Если указан — придёт, когда включён хотя бы один из упомянутых классов.\n\n"
+        "Бот понимает класс цифрой («9 класс», «10–11 классы», «9 «А»») и словом:\n"
+        "старшеклассники и выпускники — 9–11, средняя школа и среднее звено — 5–9, "
+        "младшеклассники и начальные классы — 1–4.\n"
+        "Например, если включён только 9 класс, пост про старшеклассников придёт: 9 входит в 9–11.\n\n"
+        f"Сейчас включены: <b>{escape(grades.summary(sub.excluded_grades))}</b>"
     )
 
 

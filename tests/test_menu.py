@@ -32,11 +32,11 @@ async def test_main_menu_settings_on_top_actions_below(db, settings):
     sub = await _sub(db)
     screen = await services.main_screen(db, sub, settings=settings)
     rows = [[b.text for b in row] for row in screen.markup.inline_keyboard]
-    assert rows[0] == ["📦 Режим: дайджест", "🕐 Расписание"]
-    assert rows[1] == ["🗺 Территории 23/23", "📇 Формат"]
-    assert rows[2] == ["🏷 Типы постов 7/7", "📊 Статус"]
+    assert rows[0] == ["📦 Режим: коробка", "📊 Статус"]
+    assert rows[1] == ["🕐 Расписание", "📇 Формат"]
+    assert rows[2] == ["🗺 Территории 23/23", "🏷 Типы постов 7/7"]
     assert rows[3] == ["⏸ Пауза", "❓ Помощь"]
-    assert rows[4] == ["📤 Прислать накопленное (1)"]
+    assert rows[4] == ["📦 Открыть коробку (1)"]
     assert rows[5] == ["🗂 Уже отправленное"]
     assert "Типы постов: все" in screen.text
     to_max_attachments(screen.markup)  # укладывается в ограничения MAX
@@ -267,7 +267,7 @@ async def test_max_menu_flows(db, settings, fake, client):  # noqa: F811
     bot = _bot(db, settings, client)
     await bot.handle_update(_max_message(61, "/radar"))
     main = fake.sent()[-1]["json"]
-    assert "Прислать накопленное (1)" in str(main["attachments"])
+    assert "Открыть коробку (1)" in str(main["attachments"])
     await bot.handle_update(_max_callback(61, MenuCb(section="kinds").pack()))
     assert "Типы постов" in fake.answers()[-1]["json"]["message"]["text"]
     await bot.handle_update(_max_callback(61, MenuCb(section="history").pack()))
@@ -289,7 +289,7 @@ async def test_home_menu_radar_on_top_and_soon_tools_below():
     screen = services.home_screen()
     rows = [[b.text for b in row] for row in screen.markup.inline_keyboard]
     assert rows == [
-        ["🛰 Радар школ"],
+        ["🎓 Победы Абитуриента"],
         ["⭕ Кружочек", "💧 Вотермарка"],
         ["🎬 Монтаж · с 12.01.27", "✨ Виш AI · с 01.03.27"],
         ["🖼 Обр. фото · с 01.01.28", "🎨 Рисовать · с 01.01.27"],
@@ -305,7 +305,7 @@ async def test_radar_menu_has_way_back_home(db, settings):
     last = screen.markup.inline_keyboard[-1]
     assert [b.text for b in last] == ["🏠 Главное меню"]
     assert last[0].callback_data == MenuCb(section="home").pack()
-    assert screen.text.startswith("<b>🛰 Радар школ")
+    assert screen.text.startswith("<b>🎓 Победы Абитуриента")
 
 
 async def test_telegram_home_radar_and_soon_buttons(db, settings):
@@ -335,8 +335,8 @@ async def test_max_home_and_soon_buttons(db, settings, fake, client):  # noqa: F
         "⭕ Кружочек — появится с 01.01.2028. Пока раздел пустой. В Telegram уже работает."
     )
     await bot.handle_update(_max_callback(62, MenuCb(section="t_wmark").pack()))
-    assert fake.answers()[-1]["json"]["notification"] == "💧 Вотермарка — в разработке. Пока раздел пустой."
+    assert "Кидай фото" in fake.answers()[-1]["json"]["message"]["text"]
     await bot.handle_update(_max_callback(62, MenuCb(section="main").pack()))
-    assert "Радар школ" in fake.answers()[-1]["json"]["message"]["text"]
+    assert "Победы Абитуриента" in fake.answers()[-1]["json"]["message"]["text"]
     await bot.handle_update(_max_callback(62, MenuCb(section="home").pack()))
     assert "Главное меню" in fake.answers()[-1]["json"]["message"]["text"]

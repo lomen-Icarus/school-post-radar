@@ -392,7 +392,7 @@ class Scanner:
         """
         total = TickStats()
         async with self._lock:
-            since = now_utc() - timedelta(hours=self.settings.lookback_hours)
+            since = self._unclassified_since()
             pending_total = await repo.count_unclassified_posts(self.db, since)
             while not self.classifier.auth_blocked:
                 stats = await self._retry_unclassified_inner(batch)
@@ -407,9 +407,18 @@ class Scanner:
             left = await repo.count_unclassified_posts(self.db, since)
         return total, left
 
+    def _unclassified_since(self) -> datetime:
+        """С какого момента перепроверять отложенные посты: окно актуальности, но не раньше CLASSIFY_NOT_BEFORE."""
+        since = now_utc() - timedelta(hours=self.settings.lookback_hours)
+        not_before = self.settings.classify_not_before
+        if not_before is not None:
+            start = datetime.combine(not_before, datetime.min.time(), tzinfo=ZoneInfo(self.settings.timezone))
+            since = max(since, start)
+        return since
+
     async def _retry_unclassified_inner(self, limit: int) -> TickStats:
         stats = TickStats()
-        since = now_utc() - timedelta(hours=self.settings.lookback_hours)
+        since = self._unclassified_since()
         rows = await repo.list_unclassified_posts(self.db, since, limit)
         if not rows:
             return stats

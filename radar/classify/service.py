@@ -55,6 +55,15 @@ class Classifier:
         )
 
     @property
+    def hints(self) -> str:
+        return self._llm.hints if self._llm else ""
+
+    def set_hints(self, text: str) -> None:
+        """Поправки редакции к инструкции модели (без модели их некуда применить)."""
+        if self._llm is not None:
+            self._llm.hints = text
+
+    @property
     def llm_enabled(self) -> bool:
         return self._llm is not None
 
@@ -101,10 +110,16 @@ class Classifier:
         except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as exc:
             first = not self.auth_blocked
             self._auth_failed_at = time.monotonic()
-            self.auth_error = (
-                f"Anthropic не принял ANTHROPIC_API_KEY (HTTP {exc.status_code}). Проверьте ключ и баланс на "
-                f"console.anthropic.com; посты подождут, повтор через {AUTH_PAUSE_SECONDS // 60} мин."
-            )
+            if getattr(self._llm, "custom_endpoint", False):
+                self.auth_error = (
+                    f"{self._llm.endpoint} не принял ключ (HTTP {exc.status_code}). Проверьте CLASSIFIER_API_KEY "
+                    f"и CLASSIFIER_BASE_URL; посты подождут, повтор через {AUTH_PAUSE_SECONDS // 60} мин."
+                )
+            else:
+                self.auth_error = (
+                    f"Anthropic не принял ANTHROPIC_API_KEY (HTTP {exc.status_code}). Проверьте ключ и баланс на "
+                    f"console.anthropic.com; посты подождут, повтор через {AUTH_PAUSE_SECONDS // 60} мин."
+                )
             if first:
                 log.error(self.auth_error)
             raise LlmUnavailable(self.auth_error) from None

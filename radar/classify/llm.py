@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any
+from urllib.parse import urlsplit
 
 import anthropic
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -138,6 +140,51 @@ def _supports_effort(model: str) -> bool:
     return not ("claude-3" in name or "haiku-4" in name or "sonnet-4-5" in name)
 
 
+# Для шлюзов, которые не понимают output_config (structured outputs/effort): схему просим словами.
+PLAIN_JSON_INSTRUCTION = (
+    "\n\nОтвет — только один JSON-объект без пояснений и без ```, ровно с такими полями: "
+    + json.dumps(
+        {
+            k: v.get("description") or v.get("enum") or v["type"]
+            for k, v in VERDICT_SCHEMA["properties"].items()
+        },
+        ensure_ascii=False,
+    )
+)
+
+_FENCE_RE = re.compile(r"^```[a-zA-Z]*\s*|\s*```$")
+
+
+def _parse_json(text: str) -> Any:
+    """JSON из ответа модели. Без structured outputs модель может обернуть его в ``` или добавить фразу."""
+    cleaned = _FENCE_RE.sub("", text.strip())
+    try:
+        return json.loads(cleaned)
+    except ValueError:
+        start, end = cleaned.find("{"), cleaned.rfind("}")
+        if start == -1 or end <= start:
+            raise
+        return json.loads(cleaned[start : end + 1])
+
+
+def _normalize_base_url(base_url: str) -> str:
+    """SDK сам дописывает /v1/messages: адрес, скопированный вместе с ним, иначе дал бы /v1/v1/messages."""
+    url = base_url.strip().rstrip("/")
+    for suffix in ("/v1/messages", "/v1"):
+        if url.endswith(suffix):
+            return url[: -len(suffix)]
+    return url
+
+
+def _endpoint_label(base_url: str) -> str:
+    """Адрес для логов: без логина/пароля и параметров, где может оказаться ключ."""
+    parts = urlsplit(base_url)
+    host = parts.hostname or ""
+    if parts.port:
+        host += f":{parts.port}"
+    return f"{parts.scheme}://{host}{parts.path}".rstrip("/")
+
+
 def _supports_fallbacks(model: str) -> bool:
     """Серверных fallbacks при отказе у Haiku нет — параметр не отправляем, чтобы не ловить лишний 400."""
     return "haiku" not in model.lower()
@@ -151,12 +198,31 @@ class ClaudeClassifier:
         effort: str = "medium",
         use_fallbacks: bool = True,
         api_key: str | None = None,
+        base_url: str | None = None,
         timeout: float = 90.0,
     ) -> None:
         self.model = model
         self.effort = effort
-        self._use_fallbacks = use_fallbacks and _supports_fallbacks(model)
-        self._client = anthropic.AsyncAnthropic(api_key=api_key or None, timeout=timeout, max_retries=3)
+        base_url = _normalize_base_url(base_url or "")
+        if urlsplit(base_url).hostname == "api.anthropic.com":
+            base_url = ""  # это и есть адрес по умолчанию, а не свой шлюз
+        self.custom_endpoint = bool(base_url)
+        self.endpoint = _endpoint_label(base_url) if base_url else "https://api.anthropic.com"
+        # Серверные fallbacks есть только у самого Anthropic; шлюзы на бета-заголовок часто отвечают ошибкой.
+        self._use_fallbacks = use_fallbacks and _supports_fallbacks(model) and not self.custom_endpoint
+        # Шлюз, не понявший output_config, переводим на «JSON по инструкции» (см. _create).
+        self._plain_json = False
+        # Поправки редакции из причин «🙈 Не достижение» (radar.classify.hints); обновляются раз в неделю.
+        self.hints = ""
+        if self.custom_endpoint:
+            # Шлюзы ждут ключ кто в x-api-key, кто в Authorization: Bearer — отправляем в обоих.
+            # Шлюзу без ключа всё равно нужен непустой заголовок, иначе SDK не отправит запрос.
+            key = api_key or "none"
+            self._client = anthropic.AsyncAnthropic(
+                api_key=key, auth_token=key, base_url=base_url, timeout=timeout, max_retries=3
+            )
+        else:
+            self._client = anthropic.AsyncAnthropic(api_key=api_key or None, timeout=timeout, max_retries=3)
 
     @property
     def version(self) -> str:
@@ -170,6 +236,16 @@ class ClaudeClassifier:
         where = f" ({municipality})" if municipality else ""
         return f'Школа: {school}{where}\n\nТекст поста:\n"""\n{text.strip()[:6000]}\n"""'
 
+    def _system_blocks(self) -> list[dict[str, Any]]:
+        """Основная инструкция и поправки редакции — отдельными блоками: смена поправок раз в неделю
+        не сбрасывает кеш основной инструкции."""
+        blocks: list[dict[str, Any]] = [
+            {"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}
+        ]
+        if self.hints:
+            blocks.append({"type": "text", "text": self.hints, "cache_control": {"type": "ephemeral"}})
+        return blocks
+
     def build_request(
         self, text: str, school_names: list[str], municipality: str | None = None
     ) -> dict[str, Any]:
@@ -179,7 +255,7 @@ class ClaudeClassifier:
         return {
             "model": self.model,
             "max_tokens": MAX_TOKENS,
-            "system": [{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
+            "system": self._system_blocks(),
             "messages": [
                 {"role": "user", "content": self._build_user_message(text, school_names, municipality)}
             ],
@@ -210,7 +286,7 @@ class ClaudeClassifier:
         if text_block is None:
             raise RuntimeError("Пустой ответ модели")
         try:
-            data = json.loads(text_block.text)
+            data = _parse_json(text_block.text)
         except ValueError as exc:
             raise RuntimeError(f"Некорректный JSON от модели: {exc}") from exc
         try:
@@ -229,7 +305,28 @@ class ClaudeClassifier:
                     raise  # ошибка в самом запросе — повтор без fallbacks её не исправит
                 log.warning("Серверные fallbacks недоступны (%s); отключаю", exc.message)
                 self._use_fallbacks = False
-        return await self._client.messages.create(**kwargs)
+        if self._plain_json:
+            return await self._client.messages.create(**_plain_request(kwargs))
+        try:
+            return await self._client.messages.create(**kwargs)
+        except (anthropic.BadRequestError, anthropic.UnprocessableEntityError) as exc:
+            if not self.custom_endpoint:
+                raise
+            log.warning(
+                "%s не принял запрос со структурированным ответом (%s); дальше прошу JSON в тексте",
+                self.endpoint,
+                getattr(exc, "message", exc),
+            )
+            self._plain_json = True
+            return await self._client.messages.create(**_plain_request(kwargs))
+
+
+def _plain_request(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Запрос без output_config и cache_control — то, что понимает почти любой шлюз формата Anthropic."""
+    plain = {k: v for k, v in kwargs.items() if k != "output_config"}
+    hints = "".join("\n\n" + b["text"] for b in kwargs.get("system", [])[1:])
+    plain["system"] = SYSTEM_PROMPT + hints + PLAIN_JSON_INSTRUCTION
+    return plain
 
 
 def _is_fallback_error(exc: anthropic.BadRequestError) -> bool:

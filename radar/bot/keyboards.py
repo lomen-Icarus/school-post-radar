@@ -7,6 +7,7 @@ from radar.bot import picker
 from radar.bot.callbacks import (
     FeedbackCb,
     FormatCb,
+    GradeCb,
     KindCb,
     MenuCb,
     ModeCb,
@@ -16,13 +17,23 @@ from radar.bot.callbacks import (
     RegionPostsCb,
     SchedCb,
 )
-from radar.bot.texts import FORMAT_LABELS, KIND_LABELS, RADAR_LABEL, TOOLS, soon_button
+from radar.bot.texts import (
+    FORMAT_LABELS,
+    KIND_LABELS,
+    MODE_BUTTONS,
+    MODE_LABELS,
+    RADAR_LABEL,
+    TOOLS,
+    soon_button,
+)
+from radar.classify import grades
+from radar.classify.hints import BY_CODE, REASONS
 from radar.db.repo import RegionState, Subscriber
 from radar.registry.municipalities import BY_ID
 
 
 def home_menu(platform: str = "telegram") -> InlineKeyboardMarkup:
-    """Главное меню бота: сверху «Радар школ», под ним остальные разделы по два в ряд."""
+    """Главное меню бота: сверху «Победы Абитуриента», под ним остальные разделы по два в ряд."""
     kb = InlineKeyboardBuilder()
     kb.button(text=RADAR_LABEL, callback_data=MenuCb(section="main"), style="primary")
     for section in TOOLS:
@@ -34,26 +45,25 @@ def home_menu(platform: str = "telegram") -> InlineKeyboardMarkup:
 def main_menu(
     sub: Subscriber, enabled_regions: int, total_regions: int, pending: int | None = None
 ) -> InlineKeyboardMarkup:
-    """Меню «Радар школ» (section «main»): сверху — настройки по две в ряд, ниже — накопленное и уже
+    """Меню «Победы Абитуриента» (section «main»): сверху — настройки по две в ряд (Режим | Статус,
+    Расписание | Формат, Территории | Типы постов, Пауза | Помощь), ниже — накопленное и уже
     отправленное, в самом низу — возврат в главное меню бота."""
     kb = InlineKeyboardBuilder()
-    mode_label = "⚡ Режим: сразу" if sub.mode == "instant" else "📦 Режим: дайджест"
-    kb.button(text=mode_label, callback_data=MenuCb(section="mode"))
+    kb.button(text=MODE_BUTTONS.get(sub.mode, MODE_BUTTONS["digest"]), callback_data=MenuCb(section="mode"))
+    kb.button(text="📊 Статус", callback_data=MenuCb(section="status"))
     kb.button(text="🕐 Расписание", callback_data=MenuCb(section="sched"))
-    kb.button(text=f"🗺 Территории {enabled_regions}/{total_regions}", callback_data=MenuCb(section="regions"))
     kb.button(text="📇 Формат", callback_data=MenuCb(section="format"))
+    kb.button(text=f"🗺 Территории {enabled_regions}/{total_regions}", callback_data=MenuCb(section="regions"))
     kinds_on = len(KIND_LABELS) - len(sub.excluded_kinds & set(KIND_LABELS))
     kb.button(text=f"🏷 Типы постов {kinds_on}/{len(KIND_LABELS)}", callback_data=MenuCb(section="kinds"))
-    kb.button(text="📊 Статус", callback_data=MenuCb(section="status"))
     if sub.is_active:
         kb.button(text="⏸ Пауза", callback_data=MenuCb(section="pause"), style="danger")
     else:
         kb.button(text="▶️ Возобновить", callback_data=MenuCb(section="resume"), style="success")
     kb.button(text="❓ Помощь", callback_data=MenuCb(section="help"))
     count = f" ({pending})" if pending else ""
-    kb.button(
-        text=f"📤 Прислать накопленное{count}", callback_data=MenuCb(section="pending"), style="primary"
-    )
+    pending_label = "📦 Открыть коробку" if sub.is_box else "📤 Прислать накопленное"
+    kb.button(text=f"{pending_label}{count}", callback_data=MenuCb(section="pending"), style="primary")
     kb.button(text="🗂 Уже отправленное", callback_data=MenuCb(section="history"))
     kb.button(text="🏠 Главное меню", callback_data=MenuCb(section="home"))
     kb.adjust(2, 2, 2, 2, 1, 1, 1)
@@ -65,9 +75,23 @@ def kinds_menu(sub: Subscriber) -> InlineKeyboardMarkup:
     for kind, label in KIND_LABELS.items():
         on = kind not in sub.excluded_kinds
         kb.button(text=f"{'✅' if on else '⬜'} {label}", callback_data=KindCb(value=kind))
+    grades_on = len(grades.ALL_GRADES - sub.excluded_grades)
+    kb.button(text=f"🔢 Классы {grades_on}/{len(grades.GRADES)}", callback_data=MenuCb(section="grades"))
     kb.adjust(2)
     kb.row(InlineKeyboardButton(text="✅ Включить все", callback_data=KindCb(value="all").pack()))
     back_row(kb)
+    return kb.as_markup()
+
+
+def grades_menu(sub: Subscriber) -> InlineKeyboardMarkup:
+    """Классы 1–11 (по 4 в ряд), «Включить все» и возврат к типам постов."""
+    kb = InlineKeyboardBuilder()
+    for grade in grades.GRADES:
+        on = grade not in sub.excluded_grades
+        kb.button(text=f"{'✅' if on else '⬜'} {grade}", callback_data=GradeCb(value=str(grade)))
+    kb.adjust(4)
+    kb.row(InlineKeyboardButton(text="✅ Все классы", callback_data=GradeCb(value="all").pack()))
+    back_row(kb, "kinds")
     return kb.as_markup()
 
 
@@ -187,7 +211,7 @@ def back_row(kb: InlineKeyboardBuilder, section: str = "main") -> None:
 
 def mode_menu(sub: Subscriber) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
-    for value, label in (("digest", "📦 Дайджест по расписанию"), ("instant", "⚡ Сразу, как найдём")):
+    for value, label in MODE_LABELS.items():
         mark = "✅ " if sub.mode == value else ""
         kb.button(
             text=f"{mark}{label}",
@@ -293,11 +317,35 @@ def help_menu() -> InlineKeyboardMarkup:
 
 
 def card_keyboard(
-    candidate_id: int, url: str, done: bool = False, rejected: bool = False
+    candidate_id: int,
+    url: str,
+    done: bool = False,
+    rejected: bool = False,
+    reason: str | None = None,
+    choose_reason: bool = False,
 ) -> InlineKeyboardMarkup:
+    """Кнопки карточки. После «🙈 Не достижение» — выбор причины (она учит ВИШ AI), затем «↩️ Вернуть»."""
     kb = InlineKeyboardBuilder()
     kb.row(InlineKeyboardButton(text="🔗 Открыть пост", url=url))
     if rejected:
+        known = BY_CODE.get(reason or "")
+        if known is None or choose_reason:
+            buttons = [
+                InlineKeyboardButton(
+                    text=("• " if r.code == reason else "") + r.button,
+                    callback_data=FeedbackCb(action=f"why_{r.code}", cid=candidate_id).pack(),
+                )
+                for r in REASONS
+            ]
+            for i in range(0, len(buttons), 2):
+                kb.row(*buttons[i : i + 2])
+        else:
+            kb.row(
+                InlineKeyboardButton(
+                    text=f"🙈 Причина: {known.button}",
+                    callback_data=FeedbackCb(action="reject", cid=candidate_id).pack(),
+                )
+            )
         kb.row(
             InlineKeyboardButton(
                 text="↩️ Вернуть", callback_data=FeedbackCb(action="undo", cid=candidate_id).pack()

@@ -12,6 +12,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from radar.config import Settings
 from radar.db import repo
 from radar.db.connection import Database
+from radar.pipeline.feedback_hints import refresh_hints
 from radar.pipeline.notifier import Notifier
 from radar.pipeline.scanner import Scanner
 from radar.utils.timeutil import now_utc
@@ -48,6 +49,20 @@ def build_scheduler(
         coalesce=True,
         # Первый раз — через минуту после запуска: после замены ключа модели не ждать 15 минут.
         next_run_time=now_utc() + timedelta(minutes=1),
+    )
+
+    async def update_hints() -> None:
+        await refresh_hints(db, scanner.classifier)
+
+    # Поправки ВИШ AI по причинам «🙈 Не достижение»: при запуске и раз в неделю (понедельник, 04:00).
+    scheduler.add_job(
+        update_hints,
+        CronTrigger(day_of_week="mon", hour=4, minute=0),
+        id="feedback_hints",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=3600,
+        next_run_time=now_utc() + timedelta(seconds=20),
     )
 
     async def maintenance() -> None:
