@@ -247,10 +247,7 @@ def schedule_menu(sub: Subscriber) -> InlineKeyboardMarkup:
         )
     kb.row(*interval_row[:2])
     kb.row(*interval_row[2:])
-    kb.row(
-        InlineKeyboardButton(text="✏️ Своё время", callback_data=SchedCb(action="custom").pack()),
-        InlineKeyboardButton(text="🌍 Часовой пояс", callback_data=SchedCb(action="tz").pack()),
-    )
+    kb.row(InlineKeyboardButton(text="✏️ Своё время", callback_data=SchedCb(action="custom").pack()))
     back_row(kb)
     return kb.as_markup()
 

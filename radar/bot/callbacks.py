@@ -17,7 +17,7 @@ class ModeCb(CallbackData, prefix="mode"):
 
 
 class SchedCb(CallbackData, prefix="sc"):
-    action: str  # preset | interval | custom | tz
+    action: str  # preset | interval | custom
     value: str = ""
 
 

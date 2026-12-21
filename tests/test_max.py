@@ -237,7 +237,7 @@ async def test_callbacks_edit_menu_and_change_settings(db, settings, fake, clien
     assert "устарела" in fake.answers()[-1]["json"]["notification"]
 
 
-async def test_custom_times_and_timezone_input(db, settings, fake, client):
+async def test_custom_times_input_and_no_timezone(db, settings, fake, client):
     bot = _bot(db, settings, client)
     await bot.handle_update(_message(7, "/start"))
     await bot.handle_update(_callback(7, SchedCb(action="custom").pack()))
@@ -247,10 +247,11 @@ async def test_custom_times_and_timezone_input(db, settings, fake, client):
     await bot.handle_update(_message(7, "9:30, 18:00"))
     sub = await repo.get_platform_subscriber(db, "max", 7)
     assert sub.digest_times == "09:30,18:00" and sub.mode == "digest"
+    assert "Europe/Moscow" not in fake.sent()[-1]["json"]["text"]
     await bot.handle_update(_message(7, "/tz Asia/Yekaterinburg"))
-    assert (await repo.get_platform_subscriber(db, "max", 7)).timezone == "Asia/Yekaterinburg"
-    await bot.handle_update(_message(7, "/tz Mars/Olympus"))
-    assert "Неизвестный часовой пояс" in fake.sent()[-1]["json"]["text"]
+    assert (await repo.get_platform_subscriber(db, "max", 7)).timezone == settings.timezone
+    await bot.handle_update(_callback(7, SchedCb(action="tz").pack()))  # кнопка из старого сообщения
+    assert "больше не настраивается" in fake.answers()[-1]["json"]["notification"]
 
 
 async def test_group_chat_is_one_subscriber_and_ignores_chatter(db, settings, fake, client):

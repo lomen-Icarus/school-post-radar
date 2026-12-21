@@ -23,7 +23,6 @@ def build_router() -> Router:
 
     class ScheduleForm(StatesGroup):
         custom_times = State()
-        timezone = State()
 
     _reschedule = services.reschedule
 
@@ -111,39 +110,9 @@ def build_router() -> Router:
         await message.answer(texts.schedule_screen(sub), reply_markup=keyboards.schedule_menu(sub))
 
     @router.callback_query(SchedCb.filter(F.action == "tz"))
-    async def cb_sched_tz(query: CallbackQuery, state: FSMContext) -> None:
-        await state.set_state(ScheduleForm.timezone)
-        if isinstance(query.message, Message):
-            await query.message.answer(texts.ask_timezone())
-        await query.answer()
-
-    @router.message(ScheduleForm.timezone, F.text, ~F.text.startswith("/"))
-    async def on_timezone(
-        message: Message, state: FSMContext, db: Database, subscriber: repo.Subscriber, settings: Settings
-    ) -> None:
-        raw = (message.text or "").strip()
-        if raw.lower() == "отмена":
-            await state.clear()
-            await render_main(db, message, subscriber, intro="Отменено.", settings=settings)
-            return
-        await state.clear()
-        await _apply_timezone(message, raw, db, subscriber)
-
-    @router.message(Command("tz"))
-    async def cmd_tz(message: Message, db: Database, subscriber: repo.Subscriber, state: FSMContext) -> None:
-        parts = (message.text or "").split(maxsplit=1)
-        if len(parts) < 2:
-            await state.set_state(ScheduleForm.timezone)  # следующий текст будет принят как часовой пояс
-            await message.answer(texts.ask_timezone())
-            return
-        await _apply_timezone(message, parts[1].strip(), db, subscriber)
-
-    async def _apply_timezone(message: Message, raw: str, db: Database, subscriber: repo.Subscriber) -> None:
-        if not services.valid_timezone(raw):
-            await message.answer("⚠️ Неизвестный часовой пояс. Пример: <code>Europe/Moscow</code>")
-            return
-        sub = await _reschedule(db, subscriber.chat_id, timezone=raw)
-        await message.answer(texts.schedule_screen(sub), reply_markup=keyboards.schedule_menu(sub))
+    async def cb_sched_tz_gone(query: CallbackQuery) -> None:
+        # Кнопка из старых сообщений: часовой пояс больше не настраивается, всё по московскому времени.
+        await query.answer("Часовой пояс больше не настраивается", show_alert=False)
 
     @router.message(Command("cancel"))
     async def cmd_cancel(

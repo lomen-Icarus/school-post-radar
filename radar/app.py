@@ -13,6 +13,7 @@ from aiogram.exceptions import TelegramUnauthorizedError
 from aiogram.utils.token import TokenValidationError
 
 from radar.bot.app import create_bot, create_dispatcher, setup_bot_commands
+from radar.bot.services import align_timezones
 from radar.classify.llm import ClaudeClassifier
 from radar.classify.service import Classifier
 from radar.config import Settings
@@ -125,6 +126,9 @@ async def run(settings: Settings) -> None:
     if not settings.telegram_enabled and not settings.max_enabled:
         raise StartupError("Не задан ни BOT_TOKEN (Telegram), ни MAX_BOT_TOKEN (MAX) — боту некуда писать.")
     db = await initialize_database(settings.db_path, settings.registry_seed_path)
+    aligned = await align_timezones(db, settings.timezone)
+    if aligned:
+        log.info("Подписчики переведены на часовой пояс %s: %d", settings.timezone, aligned)
     vk = build_vk_client(settings)
     classifier = build_classifier(settings)
     max_client = build_max(settings)
