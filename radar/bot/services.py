@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from datetime import timedelta
 from html import escape
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from aiogram.types import InlineKeyboardMarkup
 
@@ -79,12 +78,15 @@ async def refreshed(db: Database, sub: repo.Subscriber) -> repo.Subscriber:
     return await repo.get_subscriber(db, sub.chat_id) or sub
 
 
-def valid_timezone(raw: str) -> bool:
-    try:
-        ZoneInfo(raw)
-    except (ZoneInfoNotFoundError, ValueError):
-        return False
-    return True
+async def align_timezones(db: Database, tz_name: str) -> int:
+    """Перевести всех подписчиков на общий часовой пояс бота (TIMEZONE) и пересчитать дайджесты.
+
+    Часовой пояс больше не настраивается: весь регион работы в одном поясе. Возвращает число исправленных.
+    """
+    rows = await db.fetchall("SELECT chat_id FROM subscribers WHERE timezone <> ?", (tz_name,))
+    for row in rows:
+        await reschedule(db, row["chat_id"], timezone=tz_name)
+    return len(rows)
 
 
 # -------------------------------------------------------------------- экраны

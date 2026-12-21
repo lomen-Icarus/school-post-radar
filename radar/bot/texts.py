@@ -86,10 +86,6 @@ def home_text(intro: str | None = None, platform: str = "telegram") -> str:
     return f"{intro}\n\n{body}" if intro else body
 
 
-def _tz_label(tz_name: str) -> str:
-    return "МСК" if tz_name == "Europe/Moscow" else tz_name
-
-
 def welcome(first_name: str | None, created: bool, sub: Subscriber) -> str:
     name = escape(first_name or "коллега")
     intro = (
@@ -109,7 +105,7 @@ def welcome(first_name: str | None, created: bool, sub: Subscriber) -> str:
             how = "каждое достижение приходит сразу, как найдём"
         else:
             times = escape(sub.digest_times.replace(",", ", "))
-            how = f"дайджест в <b>{times}</b> ({escape(_tz_label(sub.timezone))})"
+            how = f"дайджест в <b>{times}</b>"
         intro += f"По умолчанию: {how}; все 23 территории включены.\n\n"
     return intro + "Всё делается кнопками, ничего вводить не нужно."
 
@@ -121,7 +117,7 @@ def help_text(settings: Settings, communities_total: int) -> str:
     )
     return (
         "<b>Как это работает</b>\n"
-        f"• В окна {windows} ({escape(_tz_label(settings.timezone))}) бот по очереди обходит "
+        f"• В окна {windows} бот по очереди обходит "
         f"{communities_total} сообществ школ ({scope}), чтобы нагрузка была ровной.\n"
         f"• Новые посты за последние {settings.lookback_hours} ч проверяются на «достижение ученика» "
         "(ключевые слова + модель ВИШ AI).\n"
@@ -136,8 +132,7 @@ def help_text(settings: Settings, communities_total: int) -> str:
         "/posts — следующие 5 достижений (дальше — кнопкой «Ещё 5»)\n"
         "/region — достижения одного округа или города\n"
         "/sent — уже отправленное: подборка по типу, периоду, формату и территории\n"
-        "/pause и /resume — пауза и возобновление\n"
-        "/tz Europe/Moscow — часовой пояс расписания\n\n"
+        "/pause и /resume — пауза и возобновление\n\n"
         "<b>Кнопки внизу меню</b>\n"
         "📤 <b>Прислать накопленное</b> (в режиме «коробка» — 📦 <b>Открыть коробку</b>) — всё новое по вашим настройкам, первые 5 или своя подборка "
         "(тип, период, формат, территории, порядок и сколько за раз).\n"
@@ -174,7 +169,6 @@ def settings_overview(sub: Subscriber, enabled_regions: int, total_regions: int)
         f"Типы постов: {escape(kinds_summary(sub))}\n"
         f"Классы: {escape(grades.summary(sub.excluded_grades))}\n"
         f"Территории: {enabled_regions} из {total_regions}\n"
-        f"Часовой пояс: {escape(sub.timezone)}\n"
         f"Пустые дайджесты: {'сообщать' if sub.notify_empty else 'не присылать'}"
     )
 
@@ -196,7 +190,7 @@ def schedule_screen(sub: Subscriber) -> str:
     nxt = humanize_local(from_iso(sub.next_digest_at), sub.timezone)
     return (
         "<b>🕐 Расписание дайджестов</b>\n\n"
-        f"Время: <b>{escape(sub.digest_times.replace(',', ', '))}</b> ({escape(sub.timezone)})\n"
+        f"Время: <b>{escape(sub.digest_times.replace(',', ', '))}</b>\n"
         f"Частота: <b>{interval}</b>\n"
         f"Следующий: {nxt}\n\n"
         "Выберите готовый вариант или задайте своё время."
@@ -214,13 +208,6 @@ def regions_screen(enabled: int, total: int) -> str:
 def ask_custom_times() -> str:
     return (
         "Введите время дайджестов через запятую, например: <code>09:30, 13:00, 21:00</code>\nОтмена — /cancel"
-    )
-
-
-def ask_timezone() -> str:
-    return (
-        "Введите часовой пояс в формате IANA, например <code>Europe/Moscow</code> или "
-        "<code>Asia/Yekaterinburg</code>.\nОтмена — /cancel"
     )
 
 

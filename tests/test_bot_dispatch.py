@@ -134,17 +134,20 @@ async def test_group_chat_becomes_subscriber(db, tmp_path):
     assert await repo.get_subscriber(db, 7) is None  # сам пользователь подписчиком не стал
 
 
-async def test_commands_not_swallowed_by_fsm_and_tz_flow(db, tmp_path):
+async def test_commands_not_swallowed_by_fsm_and_no_timezone(db, tmp_path):
     settings = Settings(bot_token="1:test", DB_PATH=str(tmp_path / "x.sqlite"))
     dp, bot, session = await _make(db, settings)
     user = User(id=8, is_bot=False, first_name="Ира")
     chat = Chat(id=8, type="private")
-    await dp.feed_update(bot, _update(1, chat, user, "/tz"))  # без аргумента — ждём ввод
+    await dp.feed_update(bot, _callback(1, chat, user, "sc:custom:"))  # ждём ввод времени
     await dp.feed_update(bot, _update(2, chat, user, "/regions"))  # команда не должна проглатываться
     assert any("Территории" in t for t in session.sent_texts())
-    await dp.feed_update(bot, _update(3, chat, user, "Asia/Yekaterinburg"))
+    # Часовой пояс больше не настраивается: /tz ничего не меняет, в текстах пояса нет
+    await dp.feed_update(bot, _update(3, chat, user, "/tz Asia/Yekaterinburg"))
     sub = await repo.get_subscriber(db, 8)
-    assert sub is not None and sub.timezone == "Asia/Yekaterinburg"
+    assert sub is not None and sub.timezone == settings.timezone
+    await dp.feed_update(bot, _callback(31, chat, user, "sc:tz:"))  # кнопка из старого сообщения
+    assert not any("Часовой пояс:" in t or "Europe/Moscow" in t for t in session.sent_texts())
     # Ввод с HTML-символами в «своё время» не ломает ответ
     await dp.feed_update(bot, _callback(4, chat, user, "sc:custom:"))
     await dp.feed_update(bot, _update(5, chat, user, "12:00 <b"))

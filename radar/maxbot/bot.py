@@ -134,7 +134,7 @@ class MaxBot:
         self.admins = set(settings.max_admin_ids)
         self.allowed = set(settings.max_allowed_user_ids) | self.admins
         self.restricted = bool(settings.max_allowed_user_ids)
-        self.states: dict[int, str] = {}  # внутренний chat_id → ожидаемый ввод (custom_times | timezone)
+        self.states: dict[int, str] = {}  # внутренний chat_id → ожидаемый ввод (custom_times)
         self._tasks: set[asyncio.Task[Any]] = set()
         self.watermark = MaxWatermark(self)
 
@@ -282,8 +282,6 @@ class MaxBot:
             await self._command(ctx, name.split("@", 1)[0].lower(), arg.strip())
         elif state == "custom_times":
             await self._on_custom_times(ctx, text)
-        elif state == "timezone":
-            await self._on_timezone_input(ctx, text)
         else:
             await self._show(ctx, services.home_screen("Я отвечаю на команды и кнопки:", platform=PLATFORM))
 
@@ -405,12 +403,6 @@ class MaxBot:
             sub = await services.refreshed(self.db, ctx.sub)
             intro = "▶️ Уведомления возобновлены." if active else "⏸ Уведомления поставлены на паузу."
             await self._show(ctx, await self._main_screen(self.db, sub, intro))
-        elif name == "tz":
-            if arg:
-                await self._apply_timezone(ctx, arg)
-            else:
-                self.states[ctx.sub.chat_id] = "timezone"
-                await self._send(ctx, texts.ask_timezone())
         elif name == "cancel":
             self.states.pop(ctx.sub.chat_id, None)
             await self._show(ctx, await self._main_screen(self.db, ctx.sub, "Отменено."))
@@ -508,21 +500,6 @@ class MaxBot:
         sub = await services.reschedule(
             self.db, ctx.sub.chat_id, digest_times=format_times(times).replace(" ", ""), mode="digest"
         )
-        await self._show(ctx, services.schedule_screen(sub))
-
-    async def _on_timezone_input(self, ctx: Ctx, raw: str) -> None:
-        if raw.lower() == "отмена":
-            self.states.pop(ctx.sub.chat_id, None)
-            await self._show(ctx, await self._main_screen(self.db, ctx.sub, "Отменено."))
-            return
-        self.states.pop(ctx.sub.chat_id, None)
-        await self._apply_timezone(ctx, raw)
-
-    async def _apply_timezone(self, ctx: Ctx, raw: str) -> None:
-        if not services.valid_timezone(raw):
-            await self._send(ctx, "⚠️ Неизвестный часовой пояс. Пример: <code>Europe/Moscow</code>")
-            return
-        sub = await services.reschedule(self.db, ctx.sub.chat_id, timezone=raw)
         await self._show(ctx, services.schedule_screen(sub))
 
     # -------------------------------------------------------------- кнопки
@@ -644,12 +621,12 @@ class MaxBot:
                 return
             sub = await services.reschedule(self.db, sub.chat_id, interval_days=days)
             await self._show(ctx, services.schedule_screen(sub), "Частота сохранена")
-        elif data.action in ("custom", "tz"):
-            self.states[sub.chat_id] = "custom_times" if data.action == "custom" else "timezone"
+        elif data.action == "custom":
+            self.states[sub.chat_id] = "custom_times"
             await self._toast(ctx, "Жду ответ сообщением")
-            await self._send(
-                ctx, texts.ask_custom_times() if data.action == "custom" else texts.ask_timezone()
-            )
+            await self._send(ctx, texts.ask_custom_times())
+        elif data.action == "tz":  # кнопка из старых сообщений
+            await self._toast(ctx, "Часовой пояс больше не настраивается")
 
     async def _region_callback(self, ctx: Ctx, data: RegionCb) -> None:
         sub = ctx.sub
