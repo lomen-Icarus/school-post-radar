@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from html import escape
 
+from radar.classify import grades
 from radar.config import Settings
 from radar.db.repo import Subscriber
 from radar.utils.timeutil import from_iso, humanize_local
@@ -152,6 +153,7 @@ def settings_overview(sub: Subscriber, enabled_regions: int, total_regions: int)
         f"Следующий дайджест: {nxt}\n"
         f"Формат: {FORMAT_LABELS.get(sub.feed_format, sub.feed_format)}\n"
         f"Типы постов: {escape(kinds_summary(sub))}\n"
+        f"Классы: {escape(grades.summary(sub.excluded_grades))}\n"
         f"Территории: {enabled_regions} из {total_regions}\n"
         f"Часовой пояс: {escape(sub.timezone)}\n"
         f"Пустые дайджесты: {'сообщать' if sub.notify_empty else 'не присылать'}"
@@ -210,8 +212,24 @@ def region_pick_screen() -> str:
 def kinds_screen(sub: Subscriber) -> str:
     return (
         "<b>🏷 Типы постов</b>\n\n"
-        "Отметьте, какие достижения присылать. Отключённые типы не придут ни в дайджест, ни «сразу».\n\n"
-        f"Сейчас: {escape(kinds_summary(sub))}"
+        "Отметьте, какие достижения присылать. Отключённые типы не придут ни в дайджест, ни «сразу».\n"
+        "🔢 <b>Классы</b> — отдельный фильтр по классам учеников.\n\n"
+        f"Сейчас: {escape(kinds_summary(sub))}\n"
+        f"Классы: {escape(grades.summary(sub.excluded_grades))}"
+    )
+
+
+def grades_screen(sub: Subscriber) -> str:
+    return (
+        "<b>🔢 Классы</b>\n\n"
+        "Отметьте, посты про какие классы присылать.\n"
+        "• Если в посте класс не указан — он придёт всегда.\n"
+        "• Если указан — придёт, когда включён хотя бы один из упомянутых классов.\n\n"
+        "Бот понимает класс цифрой («9 класс», «10–11 классы», «9 «А»») и словом:\n"
+        "старшеклассники и выпускники — 9–11, средняя школа и среднее звено — 5–9, "
+        "младшеклассники и начальные классы — 1–4.\n"
+        "Например, если включён только 9 класс, пост про старшеклассников придёт: 9 входит в 9–11.\n\n"
+        f"Сейчас включены: <b>{escape(grades.summary(sub.excluded_grades))}</b>"
     )
 
 

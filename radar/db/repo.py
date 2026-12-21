@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from radar.classify import grades
 from radar.db.connection import Database
 from radar.utils.timeutil import now_utc, to_iso
 
@@ -59,6 +60,7 @@ class Subscriber:
     platform_chat_type: str | None = None
     list_style: str = "titles"
     excluded_kinds: frozenset[str] = frozenset()
+    excluded_grades: frozenset[int] = frozenset()
 
     @property
     def is_box(self) -> bool:
@@ -101,6 +103,7 @@ class Subscriber:
             platform_chat_type=row.get("platform_chat_type"),
             list_style=row.get("list_style") or "titles",
             excluded_kinds=_excluded_kinds(row),
+            excluded_grades=grades.parse_excluded(row.get("excluded_grades")),
         )
 
 

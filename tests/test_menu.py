@@ -32,9 +32,9 @@ async def test_main_menu_settings_on_top_actions_below(db, settings):
     sub = await _sub(db)
     screen = await services.main_screen(db, sub, settings=settings)
     rows = [[b.text for b in row] for row in screen.markup.inline_keyboard]
-    assert rows[0] == ["📦 Режим: коробка", "🕐 Расписание"]
-    assert rows[1] == ["🗺 Территории 23/23", "📇 Формат"]
-    assert rows[2] == ["🏷 Типы постов 7/7", "📊 Статус"]
+    assert rows[0] == ["📦 Режим: коробка", "📊 Статус"]
+    assert rows[1] == ["🕐 Расписание", "📇 Формат"]
+    assert rows[2] == ["🗺 Территории 23/23", "🏷 Типы постов 7/7"]
     assert rows[3] == ["⏸ Пауза", "❓ Помощь"]
     assert rows[4] == ["📦 Открыть коробку (1)"]
     assert rows[5] == ["🗂 Уже отправленное"]

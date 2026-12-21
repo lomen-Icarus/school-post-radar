@@ -7,6 +7,7 @@ from radar.bot import picker
 from radar.bot.callbacks import (
     FeedbackCb,
     FormatCb,
+    GradeCb,
     KindCb,
     MenuCb,
     ModeCb,
@@ -25,6 +26,7 @@ from radar.bot.texts import (
     TOOLS,
     soon_button,
 )
+from radar.classify import grades
 from radar.db.repo import RegionState, Subscriber
 from radar.registry.municipalities import BY_ID
 
@@ -42,16 +44,17 @@ def home_menu() -> InlineKeyboardMarkup:
 def main_menu(
     sub: Subscriber, enabled_regions: int, total_regions: int, pending: int | None = None
 ) -> InlineKeyboardMarkup:
-    """Меню «Победы Абитуриента» (section «main»): сверху — настройки по две в ряд, ниже — накопленное и уже
+    """Меню «Победы Абитуриента» (section «main»): сверху — настройки по две в ряд (Режим | Статус,
+    Расписание | Формат, Территории | Типы постов, Пауза | Помощь), ниже — накопленное и уже
     отправленное, в самом низу — возврат в главное меню бота."""
     kb = InlineKeyboardBuilder()
     kb.button(text=MODE_BUTTONS.get(sub.mode, MODE_BUTTONS["digest"]), callback_data=MenuCb(section="mode"))
+    kb.button(text="📊 Статус", callback_data=MenuCb(section="status"))
     kb.button(text="🕐 Расписание", callback_data=MenuCb(section="sched"))
-    kb.button(text=f"🗺 Территории {enabled_regions}/{total_regions}", callback_data=MenuCb(section="regions"))
     kb.button(text="📇 Формат", callback_data=MenuCb(section="format"))
+    kb.button(text=f"🗺 Территории {enabled_regions}/{total_regions}", callback_data=MenuCb(section="regions"))
     kinds_on = len(KIND_LABELS) - len(sub.excluded_kinds & set(KIND_LABELS))
     kb.button(text=f"🏷 Типы постов {kinds_on}/{len(KIND_LABELS)}", callback_data=MenuCb(section="kinds"))
-    kb.button(text="📊 Статус", callback_data=MenuCb(section="status"))
     if sub.is_active:
         kb.button(text="⏸ Пауза", callback_data=MenuCb(section="pause"), style="danger")
     else:
@@ -71,9 +74,23 @@ def kinds_menu(sub: Subscriber) -> InlineKeyboardMarkup:
     for kind, label in KIND_LABELS.items():
         on = kind not in sub.excluded_kinds
         kb.button(text=f"{'✅' if on else '⬜'} {label}", callback_data=KindCb(value=kind))
+    grades_on = len(grades.ALL_GRADES - sub.excluded_grades)
+    kb.button(text=f"🔢 Классы {grades_on}/{len(grades.GRADES)}", callback_data=MenuCb(section="grades"))
     kb.adjust(2)
     kb.row(InlineKeyboardButton(text="✅ Включить все", callback_data=KindCb(value="all").pack()))
     back_row(kb)
+    return kb.as_markup()
+
+
+def grades_menu(sub: Subscriber) -> InlineKeyboardMarkup:
+    """Классы 1–11 (по 4 в ряд), «Включить все» и возврат к типам постов."""
+    kb = InlineKeyboardBuilder()
+    for grade in grades.GRADES:
+        on = grade not in sub.excluded_grades
+        kb.button(text=f"{'✅' if on else '⬜'} {grade}", callback_data=GradeCb(value=str(grade)))
+    kb.adjust(4)
+    kb.row(InlineKeyboardButton(text="✅ Все классы", callback_data=GradeCb(value="all").pack()))
+    back_row(kb, "kinds")
     return kb.as_markup()
 
 

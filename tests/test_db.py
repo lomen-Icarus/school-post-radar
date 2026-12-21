@@ -22,6 +22,7 @@ async def test_bootstrap_is_idempotent(settings):
         {"version": 6},
         {"version": 7},
         {"version": 8},
+        {"version": 10},  # 009 — у ветки с причинами «Не достижение»
     ]
     await db.close()
 
